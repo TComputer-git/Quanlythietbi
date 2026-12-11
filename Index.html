@@ -1,0 +1,2109 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sơ đồ Mạng &amp; Quản lý Thiết bị IT - Nhà máy</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+    }
+
+    /* Blueprint grid background for the topology canvas */
+    .blueprint-grid {
+      background-color: #f8fafc;
+      background-image:
+        linear-gradient(to right, rgba(148, 163, 184, 0.16) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(148, 163, 184, 0.16) 1px, transparent 1px);
+      background-size: 24px 24px;
+    }
+
+    /* Smooth hover elevation for rack nodes and branch hubs */
+    .rack-node {
+      transition: box-shadow 0.2s ease, border-color 0.2s ease, opacity 0.2s ease;
+    }
+    .rack-node:hover {
+      box-shadow: 0 10px 22px -5px rgba(15, 23, 42, 0.14);
+      z-index: 15;
+    }
+
+    /* Trạng thái khi đang kéo thả node */
+    .rack-node.is-dragging {
+      z-index: 40 !important;
+      box-shadow: 0 20px 30px -5px rgba(37, 99, 235, 0.28) !important;
+      cursor: grabbing !important;
+      transition: none !important;
+      opacity: 0.95;
+    }
+
+    /* Trạng thái khi kéo thả sắp xếp thiết bị trong danh sách tủ */
+    .rack-dev-card.dragging-dev {
+      opacity: 0.45;
+      border-style: dashed !important;
+      border-color: #2563eb !important;
+    }
+    .rack-dev-card.drag-over-dev {
+      border-top: 2px solid #2563eb !important;
+    }
+
+    /* Pulse highlight animation when locating a device on the diagram */
+    @keyframes pulseHighlight {
+      0%, 100% {
+        box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.7);
+      }
+      50% {
+        box-shadow: 0 0 0 12px rgba(37, 99, 235, 0);
+      }
+    }
+    .node-locate-highlight {
+      animation: pulseHighlight 1.1s ease-in-out 3;
+      z-index: 25 !important;
+    }
+
+    /* Subtle custom scrollbars */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+
+    /* Print / PDF export rules */
+    @media print {
+      @page {
+        size: landscape;
+        margin: 8mm;
+      }
+      .no-print {
+        display: none !important;
+      }
+      body {
+        background: #ffffff !important;
+      }
+      #topology-viewport {
+        overflow: visible !important;
+        height: auto !important;
+        border: none !important;
+      }
+      #topology-canvas {
+        transform: scale(0.68) !important;
+        transform-origin: top left !important;
+      }
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col">
+
+  <!-- Top Navigation Header -->
+  <header class="bg-slate-900 text-white shadow-md sticky top-0 z-30 no-print">
+    <div class="max-w-[1680px] mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <!-- Brand Title -->
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center shadow-inner shrink-0">
+          <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <rect x="2" y="3" width="20" height="6" rx="1.5" />
+            <rect x="2" y="15" width="20" height="6" rx="1.5" />
+            <path d="M6 6h.01M6 18h.01M12 9v6" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold tracking-tight leading-tight">IT Infrastructure &amp; Asset Manager</h1>
+          <p class="text-xs text-slate-400">Sơ đồ mạng IT Room &rarr; V2 (10 Tủ) &bull; V3 (Kho Thái Phong) &bull; V8 (VP16,17)</p>
+        </div>
+      </div>
+
+      <!-- Primary View Switcher -->
+      <nav class="flex items-center bg-slate-800 p-1 rounded-xl border border-slate-700" aria-label="Chế độ xem">
+        <button type="button" id="tab-btn-topology" onclick="switchTab('topology')" class="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium bg-blue-600 text-white shadow transition">
+          Sơ đồ Hạ tầng Mạng
+        </button>
+        <button type="button" id="tab-btn-inventory" onclick="switchTab('inventory')" class="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-slate-300 hover:text-white transition">
+          Danh sách &amp; Thống kê Cuối năm
+        </button>
+      </nav>
+
+      <!-- Action Buttons -->
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" onclick="openDeviceModal()" class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 shadow transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+          <span>Thêm thiết bị</span>
+        </button>
+
+        <button type="button" onclick="exportCSV()" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs sm:text-sm font-medium flex items-center gap-1.5 transition" title="Xuất file Excel CSV để làm báo cáo">
+          <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+          <span class="hidden sm:inline">Xuất Excel</span>
+        </button>
+
+        <button type="button" onclick="window.print()" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs sm:text-sm font-medium flex items-center gap-1.5 transition" title="In sơ đồ hoặc xuất PDF">
+          <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M6 9V2h12v7M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+          <span class="hidden sm:inline">In Bản vẽ</span>
+        </button>
+
+        <button type="button" onclick="exportBackupJSON()" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium flex items-center gap-1 transition" title="Tải file JSON sao lưu dữ liệu">
+          <span>Sao lưu</span>
+        </button>
+
+        <label class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium flex items-center gap-1 cursor-pointer transition" title="Khôi phục từ file JSON">
+          <span>Nạp JSON</span>
+          <input type="file" accept=".json" onchange="importBackupJSON(event)" class="hidden" />
+        </label>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="flex-1 max-w-[1680px] w-full mx-auto p-3 sm:p-4">
+
+    <!-- TAB 1: NETWORK TOPOLOGY & RACK INSPECTOR -->
+    <section id="view-topology" class="flex flex-col lg:flex-row gap-4 h-full">
+
+      <!-- Left Column: Interactive Topology Diagram -->
+      <div class="flex-1 bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col overflow-hidden min-h-[680px]">
+        <!-- Branch Filter & Zoom/Detail Controls -->
+        <div class="px-4 py-2.5 border-b border-slate-200 bg-slate-50/80 flex flex-wrap items-center justify-between gap-2 no-print">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-xs font-semibold text-slate-500 mr-1">Khu vực:</span>
+            <button type="button" id="branch-all-btn" data-branch-btn="ALL" onclick="setBranchFilter('ALL')" class="branch-filter-btn px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-800 text-white shadow-xs">
+              Tất cả (14 điểm)
+            </button>
+            <button type="button" data-branch-btn="V2" onclick="setBranchFilter('V2')" class="branch-filter-btn px-2.5 py-1 rounded-lg text-xs font-semibold bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200">
+              V2 (VP6 - VP10)
+            </button>
+            <button type="button" data-branch-btn="V3" onclick="setBranchFilter('V3')" class="branch-filter-btn px-2.5 py-1 rounded-lg text-xs font-semibold bg-teal-50 text-teal-700 hover:bg-teal-100 border border-teal-200">
+              V3 (Kho Thái Phong)
+            </button>
+            <button type="button" data-branch-btn="V8" onclick="setBranchFilter('V8')" class="branch-filter-btn px-2.5 py-1 rounded-lg text-xs font-semibold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200">
+              V8 (VP16,17)
+            </button>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <!-- Nút thêm tủ mạng -->
+            <button type="button" onclick="openAddRackModal()" class="px-2.5 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold flex items-center gap-1 shadow-2xs transition" title="Thêm tủ mạng mới vào sơ đồ">
+              <span>+ Thêm tủ</span>
+            </button>
+
+            <!-- Nút bật/tắt khóa kéo thả -->
+            <button type="button" id="toggle-lock-btn" onclick="toggleDragLock()" class="px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 text-xs font-semibold flex items-center gap-1.5 transition" title="Bật/Tắt chế độ kéo thả vị trí tủ mạng">
+              <svg id="lock-icon" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M5 9l-3 3 3 3M9 5l3-3 3 3M19 9l3 3-3 3M9 19l3 3 3-3M2 12h20M12 2v20"/></svg>
+              <span id="toggle-lock-label">Cho phép kéo thả</span>
+            </button>
+
+            <!-- Nút xếp lại bố cục chuẩn -->
+            <button type="button" onclick="resetLayoutPositions()" class="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-xs font-medium text-slate-700 transition" title="Đưa vị trí các tủ về bố cục mặc định ban đầu">
+              Xếp lại vị trí
+            </button>
+
+            <button type="button" id="toggle-detail-btn" onclick="toggleTopologyDetailMode()" class="px-2.5 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold flex items-center gap-1.5 shadow-2xs transition" title="Bật/tắt danh sách chi tiết từng thiết bị bên trong node tủ mạng">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+              <span id="toggle-detail-label">Đang hiện chi tiết TB</span>
+            </button>
+
+            <div class="flex items-center gap-1">
+              <span id="zoom-label" class="text-xs font-mono text-slate-500 px-1.5">88%</span>
+              <button type="button" onclick="adjustZoom(-0.1)" class="p-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700" title="Thu nhỏ">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
+              </button>
+              <button type="button" onclick="resetView()" class="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-xs font-medium text-slate-700" title="Căn giữa sơ đồ">
+                Căn giữa
+              </button>
+              <button type="button" onclick="adjustZoom(0.1)" class="p-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700" title="Phóng to">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Legend Bar -->
+        <div class="px-4 py-2 bg-white border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+          <div class="flex flex-wrap items-center gap-3">
+            <span class="font-semibold text-slate-700">Trạng thái:</span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-emerald-500"></span> Hoạt động</span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-amber-500"></span> Bảo trì/Sửa</span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-slate-400"></span> Dự phòng</span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-rose-500"></span> Hỏng/Báo Phế</span>
+            <span class="text-slate-300">|</span>
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-xs bg-amber-500"></span> IT Room</span>
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-xs bg-blue-600"></span> V2</span>
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-xs bg-teal-600"></span> V3</span>
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-xs bg-indigo-600"></span> V8</span>
+          </div>
+          <span class="text-slate-400 italic no-print">Kéo từng tủ mạng để sắp xếp vị trí &bull; Kéo vùng trống để di chuyển khung nhìn</span>
+        </div>
+
+        <!-- Pan & Zoom Viewport -->
+        <div id="topology-viewport" class="relative flex-1 blueprint-grid overflow-hidden cursor-grab active:cursor-grabbing select-none min-h-[640px]">
+          <div id="topology-canvas" class="origin-top-left transition-transform duration-150" style="width: 1600px; height: 1200px; position: relative;">
+            <svg id="topology-lines" class="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 1600 1200"></svg>
+            <div id="topology-nodes" class="absolute inset-0 w-full h-full"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Column: Selected Rack Inspector Panel -->
+      <aside class="w-full lg:w-[370px] xl:w-[400px] shrink-0 bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col max-h-[820px] no-print">
+        <div id="rack-panel-header" class="p-4 border-b border-slate-200 bg-slate-50/70 rounded-t-2xl"></div>
+
+        <div class="p-3 border-b border-slate-100 flex items-center gap-2">
+          <div class="relative flex-1">
+            <input id="rack-search-input" type="text" oninput="renderSelectedRackPanel()" placeholder="Tìm thiết bị, IP, port trong tủ..." class="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-xl focus:outline-none focus:border-blue-500" />
+            <svg class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+          </div>
+          <button type="button" onclick="openDeviceModal()" class="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shrink-0 shadow-xs transition">
+            + Thêm TB
+          </button>
+        </div>
+
+        <div id="rack-device-list" class="p-3 space-y-2.5 overflow-y-auto flex-1"></div>
+      </aside>
+    </section>
+
+    <!-- TAB 2: EQUIPMENT INVENTORY & YEAR-END SUMMARY -->
+    <section id="view-inventory" class="hidden space-y-5">
+      <!-- KPI Cards -->
+      <div id="kpi-cards" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"></div>
+
+      <!-- Year-End Summary Table -->
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-5 py-3.5 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm sm:text-base font-bold text-slate-800">Bảng Tổng hợp Số liệu Báo cáo Cuối năm</h2>
+            <p class="text-xs text-slate-500">Tự động tính toán biến động (Đầu năm / Lắp mới / Thanh lý / Tổng cuối năm) theo dữ liệu thực tế</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button type="button" onclick="exportCSV()" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-2xs transition">
+              Xuất Excel (.CSV)
+            </button>
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-xs sm:text-sm">
+            <thead>
+              <tr class="bg-slate-100/80 text-slate-600 border-b border-slate-200 text-xs uppercase">
+                <th class="py-3 px-4 font-bold">Nhóm thiết bị</th>
+                <th class="py-3 px-4 font-bold text-center">Có từ năm trước</th>
+                <th class="py-3 px-4 font-bold text-center">Lắp mới trong năm</th>
+                <th class="py-3 px-4 font-bold text-center">Hỏng / Báo Phế</th>
+                <th class="py-3 px-4 font-bold text-center bg-blue-50/60 text-blue-800">Tổng vận hành cuối năm</th>
+                <th class="py-3 px-4 font-bold">Phân bổ theo khu vực</th>
+              </tr>
+            </thead>
+            <tbody id="year-end-summary-body" class="divide-y divide-slate-200"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Editable Device Inventory Table -->
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="p-4 border-b border-slate-200 bg-slate-50/70 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div>
+            <h2 class="text-sm sm:text-base font-bold text-slate-800">Danh sách Chi tiết Thiết bị Toàn hệ thống</h2>
+            <p class="text-xs text-slate-500">Mọi thay đổi Tủ mạng, IP hoặc Trạng thái tại đây sẽ tự động cập nhật trực tiếp lên Sơ đồ</p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <input id="inv-search" type="text" oninput="renderInventoryTable()" placeholder="Tìm tên, mã TS, IP, port..." class="px-3 py-1.5 text-xs border border-slate-200 rounded-xl bg-white focus:outline-none focus:border-blue-500 w-44 sm:w-48" />
+
+            <select id="inv-filter-branch" onchange="onInventoryBranchChange()" class="px-2.5 py-1.5 text-xs border border-slate-200 rounded-xl bg-white focus:outline-none focus:border-blue-500">
+              <option value="ALL">Tất cả Khu vực</option>
+              <option value="CORE">IT Room (Core)</option>
+              <option value="V2">Nhánh V2 (VP6-VP10)</option>
+              <option value="V3">Nhánh V3 (Kho Thái Phong)</option>
+              <option value="V8">Nhánh V8 (VP16,17)</option>
+            </select>
+
+            <select id="inv-filter-rack" onchange="renderInventoryTable()" class="px-2.5 py-1.5 text-xs border border-slate-200 rounded-xl bg-white focus:outline-none focus:border-blue-500">
+              <option value="ALL">Tất cả Tủ mạng</option>
+            </select>
+
+            <select id="inv-filter-type" onchange="renderInventoryTable()" class="px-2.5 py-1.5 text-xs border border-slate-200 rounded-xl bg-white focus:outline-none focus:border-blue-500">
+              <option value="ALL">Tất cả Loại TB</option>
+              <option value="Switch / Router">Switch / Router</option>
+              <option value="Wi-Fi AP">Wi-Fi AP</option>
+              <option value="PC">PC</option>
+              <option value="Laptop">Laptop</option>
+              <option value="Máy in">Máy in</option>
+              <option value="Máy chấm công">Máy chấm công</option>
+              <option value="Tivi">Tivi</option>
+              <option value="Camera">Camera</option>
+              <option value="Đầu ghi NVR">Đầu ghi NVR</option>
+            </select>
+
+            <select id="inv-filter-status" onchange="renderInventoryTable()" class="px-2.5 py-1.5 text-xs border border-slate-200 rounded-xl bg-white focus:outline-none focus:border-blue-500">
+              <option value="ALL">Tất cả Trạng thái</option>
+              <option value="active">Đang hoạt động (Online)</option>
+              <option value="maintenance">Đang bảo trì</option>
+              <option value="spare">Dự phòng</option>
+              <option value="retired">Hỏng / Báo Phế</option>
+            </select>
+
+            <button type="button" onclick="openDeviceModal()" class="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-2xs transition">
+              + Thêm thiết bị
+            </button>
+            <button type="button" onclick="confirmResetDemo()" class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-medium transition" title="Đặt lại dữ liệu mẫu ban đầu">
+              Đặt lại mẫu
+            </button>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-xs sm:text-sm">
+            <thead>
+              <tr class="bg-slate-100/80 text-slate-600 border-b border-slate-200 text-xs uppercase">
+                <th class="py-3 px-4 font-bold">Tủ mạng lắp đặt</th>
+                <th class="py-3 px-4 font-bold">Tên thiết bị / Mã TS</th>
+                <th class="py-3 px-4 font-bold">Loại thiết bị</th>
+                <th class="py-3 px-4 font-bold">IP / VLAN &amp; Port</th>
+                <th class="py-3 px-4 font-bold">Nguồn gốc</th>
+                <th class="py-3 px-4 font-bold">Trạng thái</th>
+                <th class="py-3 px-4 font-bold text-right">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody id="inventory-table-body" class="divide-y divide-slate-200"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Custom Confirmation Modal -->
+  <div id="confirm-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-sm overflow-hidden p-5 space-y-3">
+      <h3 id="confirm-modal-title" class="text-base font-bold text-slate-800">Xác nhận</h3>
+      <p id="confirm-modal-msg" class="text-xs text-slate-600 leading-relaxed"></p>
+      <div class="pt-2 flex items-center justify-end gap-2 border-t border-slate-100">
+        <button type="button" onclick="closeConfirmModal()" class="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold">Hủy</button>
+        <button type="button" id="confirm-modal-ok" class="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shadow-sm">Đồng ý</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add Rack Modal -->
+  <div id="add-rack-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-40 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+        <h3 class="text-base font-bold text-slate-800">Thêm tủ mạng mới lên sơ đồ</h3>
+        <button type="button" onclick="closeAddRackModal()" class="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <form onsubmit="createNewRack(event)" class="p-5 space-y-3.5 text-sm">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Nhánh / Khu vực *</label>
+            <select id="new-rack-branch" onchange="populateParentRackOptions()" required class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white focus:outline-none focus:border-blue-500">
+              <option value="V2">Nhánh V2 (VP6 - VP10)</option>
+              <option value="V3">Nhánh V3 (Kho Thái Phong)</option>
+              <option value="V8" selected>Nhánh V8 (VP16,17)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Nguồn cấp Uplink</label>
+            <select id="new-rack-parent" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white focus:outline-none focus:border-blue-500"></select>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Tên tủ mạng *</label>
+          <input id="new-rack-name" type="text" required placeholder="VD: VP16,17 - Tầng 3 hoặc Kho Phụ V8" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:outline-none focus:border-blue-500" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Mô tả đường truyền Uplink</label>
+          <input id="new-rack-uplink" type="text" placeholder="Tự động điền nếu để trống" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:outline-none focus:border-blue-500" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Ghi chú</label>
+          <textarea id="new-rack-note" rows="2" placeholder="VD: Tủ mới lắp cuối năm..." class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:outline-none focus:border-blue-500"></textarea>
+        </div>
+
+        <div class="pt-2 flex items-center justify-end gap-2 border-t border-slate-100">
+          <button type="button" onclick="closeAddRackModal()" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold">Hủy</button>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-sm">Tạo tủ mạng</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Rack Metadata Modal -->
+  <div id="rack-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-40 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+        <h3 class="text-base font-bold text-slate-800">Cấu hình thông tin Tủ mạng</h3>
+        <button type="button" onclick="closeRackModal()" class="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <form onsubmit="saveRackInfo(event)" class="p-5 space-y-3.5 text-sm">
+        <input type="hidden" id="edit-rack-id" />
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Tên hiển thị trên sơ đồ *</label>
+          <input id="edit-rack-name" type="text" required class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:outline-none focus:border-blue-500" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Đường truyền Uplink / Cáp quang *</label>
+          <input id="edit-rack-uplink" type="text" required placeholder="VD: Fiber 4FO từ IT Room -> Switch PoE 24P" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:outline-none focus:border-blue-500" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Ghi chú kỹ thuật tủ mạng</label>
+          <textarea id="edit-rack-note" rows="2" placeholder="VD: Tủ treo tường hành lang, có UPS 1KVA..." class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:outline-none focus:border-blue-500"></textarea>
+        </div>
+        <div class="pt-2 flex items-center justify-end gap-2 border-t border-slate-100">
+          <button type="button" onclick="closeRackModal()" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold">Hủy</button>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm">Cập nhật sơ đồ</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Add / Edit Device Modal -->
+  <div id="device-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-40 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+        <h3 id="modal-title" class="text-base font-bold text-slate-800">Thêm thiết bị mới vào tủ mạng</h3>
+        <button type="button" onclick="closeDeviceModal()" class="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <form onsubmit="saveDevice(event)" class="p-5 space-y-3.5 text-sm">
+        <input type="hidden" id="dev-id" />
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Tủ mạng / Vị trí lắp đặt *</label>
+            <select id="dev-rack" required class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white focus:outline-none focus:border-blue-500"></select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Loại thiết bị *</label>
+            <select id="dev-type" required class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white focus:outline-none focus:border-blue-500">
+              <option value="Switch / Router">Switch / Router</option>
+              <option value="Wi-Fi AP">Wi-Fi AP</option>
+              <option value="PC">PC</option>
+              <option value="Laptop">Laptop</option>
+              <option value="Máy in">Máy in</option>
+              <option value="Máy chấm công">Máy chấm công</option>
+              <option value="Tivi">Tivi</option>
+              <option value="Camera">Camera</option>
+              <option value="Đầu ghi NVR">Đầu ghi NVR</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Tên thiết bị / Model *</label>
+          <input id="dev-name" type="text" required placeholder="VD: Switch Cisco 24P PoE, Camera Hikvision Cổng Kho..." class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:outline-none focus:border-blue-500" />
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Mã tài sản</label>
+            <input id="dev-asset-code" type="text" placeholder="VD: IT-SW-012" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:outline-none focus:border-blue-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Địa chỉ IP / VLAN</label>
+            <input id="dev-ip" type="text" placeholder="VD: 192.168.10.25" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:outline-none focus:border-blue-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Port / Vị trí</label>
+            <input id="dev-port" type="text" placeholder="VD: Port 04" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:outline-none focus:border-blue-500" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Phân loại báo cáo năm</label>
+            <select id="dev-acquisition" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white focus:outline-none focus:border-blue-500">
+              <option value="existing">Có từ năm trước</option>
+              <option value="new">Lắp mới / Mua mới trong năm</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Trạng thái vận hành</label>
+            <select id="dev-status" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white focus:outline-none focus:border-blue-500">
+              <option value="active">Đang hoạt động (Online)</option>
+              <option value="maintenance">Đang bảo trì / Sửa chữa</option>
+              <option value="spare">Thiết bị dự phòng (Spare)</option>
+              <option value="retired">Hỏng / Báo Phế</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Ghi chú kỹ thuật / Công trình lắp đặt</label>
+          <textarea id="dev-note" rows="2" placeholder="VD: Kéo cáp mạng CAT6 mới từ tủ tầng 1, bảo hành đến 12/2027..." class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:outline-none focus:border-blue-500"></textarea>
+        </div>
+
+        <div class="pt-2 flex items-center justify-end gap-2 border-t border-slate-100">
+          <button type="button" onclick="closeDeviceModal()" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold">Hủy</button>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm">Lưu &amp; Cập nhật Sơ đồ</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none no-print"></div>
+
+  <script>
+    const DEFAULT_RACK_NODES = [
+      {
+        id: 'IT-ROOM',
+        name: 'IT Room (Phòng IT)',
+        branch: 'CORE',
+        branchName: 'Văn phòng chính (Core)',
+        uplink: 'ISP FTTH Leased Line -> Firewall / Core Switch',
+        note: 'Phòng máy chủ trung tâm, cấp quang tới V2, V3, V8',
+        x: 560,
+        y: 24,
+        w: 330
+      },
+      // V2 (VP6 - VP10)
+      { id: 'V2-VP6-T1',  name: 'VP6 - Tầng 1', branch: 'V2', branchName: 'Nhánh V2', uplink: 'Fiber Core -> Sw V2-VP6-T1',  note: '', x: 16,   y: 295, w: 205 },
+      { id: 'V2-VP6-T2',  name: 'VP6 - Tầng 2', branch: 'V2', branchName: 'Nhánh V2', uplink: 'Uplink từ VP6-T1',             note: '', x: 16,   y: 660, w: 205, parentId: 'V2-VP6-T1' },
+      { id: 'V2-VP7-T1',  name: 'VP7 - Tầng 1', branch: 'V2', branchName: 'Nhánh V2', uplink: 'Fiber Core -> Sw V2-VP7-T1',  note: '', x: 230,  y: 295, w: 205 },
+      { id: 'V2-VP7-T2',  name: 'VP7 - Tầng 2', branch: 'V2', branchName: 'Nhánh V2', uplink: 'Uplink từ VP7-T1',             note: '', x: 230,  y: 660, w: 205, parentId: 'V2-VP7-T1' },
+      { id: 'V2-VP8-T1',  name: 'VP8 - Tầng 1', branch: 'V2', branchName: 'Nhánh V2', uplink: 'Fiber Core -> Sw V2-VP8-T1',  note: '', x: 444,  y: 295, w: 205 },
+      { id: 'V2-VP8-T2',  name: 'VP8 - Tầng 2', branch: 'V2', branchName: 'Nhánh V2', uplink: 'Uplink từ VP8-T1',             note: '', x: 444,  y: 660, w: 205, parentId: 'V2-VP8-T1' },
+      { id: 'V2-VP9-T1',  name: 'VP9 - Tầng 1', branch: 'V2', branchName: 'Nhánh V2', uplink: 'Fiber Core -> Sw V2-VP9-T1',  note: '', x: 658,  y: 295, w: 205 },
+      { id: 'V2-VP9-T2',  name: 'VP9 - Tầng 2', branch: 'V2', branchName: 'Nhánh V2', uplink: 'Uplink từ VP9-T1',             note: '', x: 658,  y: 660, w: 205, parentId: 'V2-VP9-T1' },
+      { id: 'V2-VP10-T1', name: 'VP10 - Tầng 1', branch: 'V2', branchName: 'Nhánh V2', uplink: 'Fiber Core -> Sw V2-VP10-T1', note: '', x: 872,  y: 295, w: 205 },
+      { id: 'V2-VP10-T2', name: 'VP10 - Tầng 2', branch: 'V2', branchName: 'Nhánh V2', uplink: 'Uplink từ VP10-T1',           note: '', x: 872,  y: 660, w: 205, parentId: 'V2-VP10-T1' },
+
+      // V3 (Kho Thai Phong)
+      { id: 'V3-KHO-TP', name: 'Kho Thái Phong', branch: 'V3', branchName: 'Nhánh V3', uplink: 'Fiber Quang -> Tủ Kho Thái Phong', note: 'Tủ rack kín chống bụi khu vực kho', x: 1092, y: 295, w: 215 },
+
+      // V8 (VP16,17 Floor 1 & Floor 2)
+      { id: 'V8-VP1617-T1', name: 'VP16,17 - Tầng 1', branch: 'V8', branchName: 'Nhánh V8', uplink: 'Fiber Core -> Sw VP16,17-T1', note: '', x: 1320, y: 295, w: 205 },
+      { id: 'V8-VP1617-T2', name: 'VP16,17 - Tầng 2', branch: 'V8', branchName: 'Nhánh V8', uplink: 'Uplink từ VP16,17-T1',         note: '', x: 1320, y: 660, w: 205, parentId: 'V8-VP1617-T1' }
+    ];
+
+    const DEFAULT_BRANCH_HUBS = [
+      { id: 'HUB-V2', branch: 'V2', title: 'NHÁNH V2 (10 TỦ MẠNG)', subtitle: 'Cụm VP6, VP7, VP8, VP9, VP10', x: 446,  y: 192, w: 200, h: 54, color: 'blue' },
+      { id: 'HUB-V3', branch: 'V3', title: 'NHÁNH V3 (KHO)', subtitle: 'Khu vực Kho Thái Phong', x: 1110, y: 192, w: 176, h: 54, color: 'teal' },
+      { id: 'HUB-V8', branch: 'V8', title: 'NHÁNH V8 (2 TỦ MẠNG)', subtitle: 'Khu vực VP16,17 (T1 & T2)', x: 1330, y: 192, w: 182, h: 54, color: 'indigo' }
+    ];
+
+    const STORAGE_KEY = 'it_network_topology_devices_v5';
+    const RACK_STORAGE_KEY = 'it_network_topology_racks_v5';
+    const HUB_STORAGE_KEY = 'it_network_topology_hubs_v5';
+
+    const DEVICE_TYPES = [
+      'Switch / Router',
+      'Wi-Fi AP',
+      'PC',
+      'Laptop',
+      'Máy in',
+      'Máy chấm công',
+      'Tivi',
+      'Camera',
+      'Đầu ghi NVR'
+    ];
+
+    const DEFAULT_DEVICES = [
+      { id: 'd1', assetCode: 'IT-FW-01', rackId: 'IT-ROOM', name: 'Firewall Fortigate 100F', type: 'Switch / Router', ip: '192.168.1.1', port: 'Rack 01 - U2', acquisition: 'existing', status: 'active', note: 'Cân bằng tải 2 đường truyền WAN' },
+      { id: 'd2', assetCode: 'IT-SW-01', rackId: 'IT-ROOM', name: 'Core Switch Cisco CBS350-24XS', type: 'Switch / Router', ip: '192.168.1.2', port: 'Rack 01 - U4', acquisition: 'existing', status: 'active', note: 'Cấp quang SFP+ tới V2, V3, V8' },
+      { id: 'd3', assetCode: 'IT-NVR-01', rackId: 'IT-ROOM', name: 'Đầu ghi NVR 64 Kênh Hikvision', type: 'Đầu ghi NVR', ip: '192.168.20.10', port: 'Rack 02 - U6', acquisition: 'existing', status: 'active', note: 'Lưu trữ tập trung camera toàn nhà máy' },
+      { id: 'd4', assetCode: 'IT-SRV-01', rackId: 'IT-ROOM', name: 'Máy chủ Chấm công & Nội bộ', type: 'PC', ip: '192.168.1.10', port: 'Rack 02 - U10', acquisition: 'existing', status: 'active', note: 'Chạy phần mềm đồng bộ dữ liệu chấm công' },
+      { id: 'd5', assetCode: 'IT-SW-99', rackId: 'IT-ROOM', name: 'Switch Dự phòng 24P Gigabit', type: 'Switch / Router', ip: 'Chưa gán IP', port: 'Kệ kho IT', acquisition: 'existing', status: 'spare', note: 'Thiết bị dự phòng thay thế nóng' },
+
+      { id: 'd6', assetCode: 'V2-SW-61', rackId: 'V2-VP6-T1', name: 'Switch PoE 24P Ruijie', type: 'Switch / Router', ip: '192.168.2.11', port: 'Tủ VP6-T1', acquisition: 'existing', status: 'active', note: 'Cấp nguồn AP & Camera tầng 1' },
+      { id: 'd7', assetCode: 'V2-AP-61', rackId: 'V2-VP6-T1', name: 'Wi-Fi AP Ruijie RG-RAP2260 (02 cái)', type: 'Wi-Fi AP', ip: '192.168.30.11-12', port: 'Port 01-02', acquisition: 'new', status: 'active', note: 'Nâng cấp sóng Wi-Fi hành lang VP6 T1' },
+      { id: 'd8', assetCode: 'V2-CC-61', rackId: 'V2-VP6-T1', name: 'Máy chấm công vân tay Ronald Jack', type: 'Máy chấm công', ip: '192.168.40.11', port: 'Port 08', acquisition: 'existing', status: 'active', note: 'Chấm công khối văn phòng VP6' },
+      { id: 'd9', assetCode: 'V2-SW-62', rackId: 'V2-VP6-T2', name: 'Switch Access 24P TP-Link', type: 'Switch / Router', ip: '192.168.2.12', port: 'Tủ VP6-T2', acquisition: 'existing', status: 'active', note: 'Kết nối máy tính nhân viên tầng 2' },
+      { id: 'd10', assetCode: 'V2-PR-62', rackId: 'V2-VP6-T2', name: 'Máy in mạng HP LaserJet Pro', type: 'Máy in', ip: '192.168.50.12', port: 'Port 12', acquisition: 'existing', status: 'active', note: 'In dùng chung phòng kế toán/hành chính' },
+      { id: 'd11', assetCode: 'V2-PC-62', rackId: 'V2-VP6-T2', name: 'PC Văn phòng VP6-T2 (12 bộ)', type: 'PC', ip: 'DHCP VLAN 10', port: 'Port 01-11', acquisition: 'existing', status: 'active', note: 'Máy trạm nhân viên văn phòng' },
+
+      { id: 'd12', assetCode: 'V2-SW-71', rackId: 'V2-VP7-T1', name: 'Switch PoE 24P Hikvision', type: 'Switch / Router', ip: '192.168.2.21', port: 'Tủ VP7-T1', acquisition: 'existing', status: 'active', note: '' },
+      { id: 'd13', assetCode: 'V2-CM-71', rackId: 'V2-VP7-T1', name: 'Camera Dome Hành lang VP7 (04 cái)', type: 'Camera', ip: '192.168.20.21-24', port: 'Port 01-04', acquisition: 'new', status: 'active', note: 'Lắp bổ sung giám sát hành lang' },
+      { id: 'd14', assetCode: 'V2-AP-72', rackId: 'V2-VP7-T2', name: 'Wi-Fi AP Aruba Instant On', type: 'Wi-Fi AP', ip: '192.168.30.22', port: 'Port 03', acquisition: 'existing', status: 'active', note: '' },
+      { id: 'd15', assetCode: 'V2-PC-72', rackId: 'V2-VP7-T2', name: 'PC Văn phòng VP7-T2 (10 bộ)', type: 'PC', ip: 'DHCP VLAN 10', port: 'Port 05-16', acquisition: 'existing', status: 'active', note: '' },
+      { id: 'd36', assetCode: 'V2-TV-72', rackId: 'V2-VP7-T2', name: 'Smart Tivi Samsung 65 inch Phòng họp', type: 'Tivi', ip: '192.168.60.22', port: 'Wi-Fi / HDMI', acquisition: 'new', status: 'active', note: 'Trình chiếu họp giao ban trực tuyến' },
+
+      { id: 'd16', assetCode: 'V2-SW-81', rackId: 'V2-VP8-T1', name: 'Switch PoE 24P Ruijie', type: 'Switch / Router', ip: '192.168.2.31', port: 'Tủ VP8-T1', acquisition: 'existing', status: 'active', note: '' },
+      { id: 'd17', assetCode: 'V2-CC-81', rackId: 'V2-VP8-T1', name: 'Máy chấm công Khuôn mặt ZKTeco', type: 'Máy chấm công', ip: '192.168.40.31', port: 'Port 10', acquisition: 'new', status: 'active', note: 'Thay thế máy cũ hay lỗi nhận diện' },
+      { id: 'd18', assetCode: 'V2-PR-82', rackId: 'V2-VP8-T2', name: 'Máy in Canon LBP2900', type: 'Máy in', ip: '192.168.50.32', port: 'Port 06', acquisition: 'existing', status: 'maintenance', note: 'Đang bảo trì cụm sấy' },
+
+      { id: 'd19', assetCode: 'V2-SW-91', rackId: 'V2-VP9-T1', name: 'Switch 24P Cisco CBS250', type: 'Switch / Router', ip: '192.168.2.41', port: 'Tủ VP9-T1', acquisition: 'existing', status: 'active', note: '' },
+      { id: 'd20', assetCode: 'V2-AP-91', rackId: 'V2-VP9-T1', name: 'Wi-Fi AP Ruijie (02 cái)', type: 'Wi-Fi AP', ip: '192.168.30.41-42', port: 'Port 01-02', acquisition: 'existing', status: 'active', note: '' },
+      { id: 'd21', assetCode: 'V2-PC-92', rackId: 'V2-VP9-T2', name: 'PC Văn phòng VP9-T2 (14 bộ)', type: 'PC', ip: 'DHCP VLAN 10', port: 'Port 01-14', acquisition: 'new', status: 'active', note: 'Trang bị cho bộ phận mới mở rộng' },
+
+      { id: 'd22', assetCode: 'V2-SW-101', rackId: 'V2-VP10-T1', name: 'Switch PoE 24P Ruijie', type: 'Switch / Router', ip: '192.168.2.51', port: 'Tủ VP10-T1', acquisition: 'existing', status: 'active', note: '' },
+      { id: 'd23', assetCode: 'V2-CM-101', rackId: 'V2-VP10-T1', name: 'Camera Giám sát Cửa VP10 (03 cái)', type: 'Camera', ip: '192.168.20.51-53', port: 'Port 02-04', acquisition: 'existing', status: 'active', note: '' },
+      { id: 'd24', assetCode: 'V2-PR-102', rackId: 'V2-VP10-T2', name: 'Máy in đa năng Brother MFC', type: 'Máy in', ip: '192.168.50.52', port: 'Port 09', acquisition: 'new', status: 'active', note: 'In/Scan hợp đồng & chứng từ' },
+
+      { id: 'd25', assetCode: 'V3-SW-01', rackId: 'V3-KHO-TP', name: 'Switch Công nghiệp PoE 16P', type: 'Switch / Router', ip: '192.168.3.10', port: 'Tủ Rack Kho TP', acquisition: 'existing', status: 'active', note: 'Tủ kín chống bụi môi trường kho' },
+      { id: 'd26', assetCode: 'V3-CM-01', rackId: 'V3-KHO-TP', name: 'Camera Cửa xuất nhập kho (08 cái)', type: 'Camera', ip: '192.168.20.101-108', port: 'Port 01-08', acquisition: 'new', status: 'active', note: 'Thi công mới giám sát xe ra vào kho' },
+      { id: 'd27', assetCode: 'V3-AP-01', rackId: 'V3-KHO-TP', name: 'Wi-Fi AP Công nghiệp tầm xa (03 cái)', type: 'Wi-Fi AP', ip: '192.168.30.101-103', port: 'Port 09-11', acquisition: 'new', status: 'active', note: 'Phủ sóng máy quét mã vạch (PDA) trong kho' },
+      { id: 'd28', assetCode: 'V3-CC-01', rackId: 'V3-KHO-TP', name: 'Máy chấm công Cổng Kho Thái Phong', type: 'Máy chấm công', ip: '192.168.40.101', port: 'Port 12', acquisition: 'existing', status: 'active', note: 'Đồng bộ dữ liệu qua cáp quang về IT Room' },
+      { id: 'd29', assetCode: 'V3-PC-01', rackId: 'V3-KHO-TP', name: 'PC Thủ kho (02 bộ)', type: 'PC', ip: '192.168.3.21-22', port: 'Port 13-14', acquisition: 'existing', status: 'active', note: 'Nhập liệu & xuất phiếu kho' },
+
+      { id: 'd30', assetCode: 'V8-SW-161', rackId: 'V8-VP1617-T1', name: 'Switch PoE 24P Ruijie', type: 'Switch / Router', ip: '192.168.8.11', port: 'Tủ VP16,17-T1', acquisition: 'existing', status: 'active', note: '' },
+      { id: 'd31', assetCode: 'V8-CM-161', rackId: 'V8-VP1617-T1', name: 'Camera VP16,17 T1 (04 cái)', type: 'Camera', ip: '192.168.20.161-164', port: 'Port 01-04', acquisition: 'new', status: 'active', note: '' },
+      { id: 'd32', assetCode: 'V8-CC-161', rackId: 'V8-VP1617-T1', name: 'Máy chấm công VP16,17', type: 'Máy chấm công', ip: '192.168.40.161', port: 'Port 06', acquisition: 'existing', status: 'active', note: '' },
+      { id: 'd33', assetCode: 'V8-SW-162', rackId: 'V8-VP1617-T2', name: 'Switch Access 24P Cisco', type: 'Switch / Router', ip: '192.168.8.12', port: 'Tủ VP16,17-T2', acquisition: 'existing', status: 'active', note: '' },
+      { id: 'd34', assetCode: 'V8-AP-162', rackId: 'V8-VP1617-T2', name: 'Wi-Fi AP Ruijie (02 cái)', type: 'Wi-Fi AP', ip: '192.168.30.162-163', port: 'Port 01-02', acquisition: 'existing', status: 'active', note: '' },
+      { id: 'd35', assetCode: 'V8-LP-162', rackId: 'V8-VP1617-T2', name: 'Laptop Kỹ thuật & Quản lý (08 máy)', type: 'Laptop', ip: 'DHCP VLAN 18', port: 'Wi-Fi / LAN', acquisition: 'existing', status: 'active', note: '' }
+    ];
+
+    // Application state
+    let rackNodes = [];
+    let branchHubs = [];
+    let devices = [];
+    let selectedRackId = 'IT-ROOM';
+    let highlightedDeviceId = null;
+    let showDetailedNodes = true;
+    let isDragEnabled = true;
+    let branchFilter = 'ALL';
+    let zoomLevel = 0.88;
+    let panX = 14;
+    let panY = 12;
+
+    // Pan & Drag State
+    let isPanning = false;
+    let startPanX = 0;
+    let startPanY = 0;
+
+    let draggingState = null;
+    let suppressNextClick = false;
+    let draggedDeviceId = null;
+
+    function loadAppData() {
+      try {
+        const savedRacks = localStorage.getItem(RACK_STORAGE_KEY);
+        const parsedRacks = savedRacks ? JSON.parse(savedRacks) : null;
+        if (Array.isArray(parsedRacks) && parsedRacks.length > 0) {
+          rackNodes = parsedRacks;
+        } else {
+          rackNodes = JSON.parse(JSON.stringify(DEFAULT_RACK_NODES));
+        }
+
+        const savedHubs = localStorage.getItem(HUB_STORAGE_KEY);
+        const parsedHubs = savedHubs ? JSON.parse(savedHubs) : null;
+        if (Array.isArray(parsedHubs) && parsedHubs.length === DEFAULT_BRANCH_HUBS.length) {
+          branchHubs = parsedHubs;
+        } else {
+          branchHubs = JSON.parse(JSON.stringify(DEFAULT_BRANCH_HUBS));
+        }
+
+        const savedDevices = localStorage.getItem(STORAGE_KEY);
+        const parsedDevices = savedDevices ? JSON.parse(savedDevices) : null;
+        if (Array.isArray(parsedDevices)) {
+          devices = parsedDevices;
+        } else {
+          devices = JSON.parse(JSON.stringify(DEFAULT_DEVICES));
+          saveDevicesToStorage();
+        }
+      } catch (e) {
+        console.warn('Khôi phục dữ liệu mặc định do lỗi đọc bộ nhớ:', e);
+        rackNodes = JSON.parse(JSON.stringify(DEFAULT_RACK_NODES));
+        branchHubs = JSON.parse(JSON.stringify(DEFAULT_BRANCH_HUBS));
+        devices = JSON.parse(JSON.stringify(DEFAULT_DEVICES));
+        saveDevicesToStorage();
+      }
+    }
+
+    function saveDevicesToStorage() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(devices));
+        localStorage.setItem(RACK_STORAGE_KEY, JSON.stringify(rackNodes));
+        localStorage.setItem(HUB_STORAGE_KEY, JSON.stringify(branchHubs));
+      } catch (e) {
+        console.error('Lỗi lưu localStorage:', e);
+      }
+    }
+
+    function updateRackCountsUI() {
+      const allBtn = document.getElementById('branch-all-btn');
+      if (allBtn) {
+        allBtn.textContent = `Tất cả (${rackNodes.length} điểm)`;
+      }
+    }
+
+    function syncAllViews() {
+      updateRackCountsUI();
+      renderTopology();
+      const invView = document.getElementById('view-inventory');
+      if (invView && !invView.classList.contains('hidden')) {
+        renderInventoryDashboard();
+      }
+    }
+
+    function reorderDevicesInRack(sourceId, targetId) {
+      if (!sourceId || !targetId || sourceId === targetId) return;
+      const fromIdx = devices.findIndex(d => d.id === sourceId);
+      const toIdx = devices.findIndex(d => d.id === targetId);
+      if (fromIdx === -1 || toIdx === -1) return;
+
+      const [movedItem] = devices.splice(fromIdx, 1);
+      devices.splice(toIdx, 0, movedItem);
+
+      saveDevicesToStorage();
+      renderSelectedRackPanel();
+      renderTopologyNodes();
+      layoutAndRenderLines();
+    }
+
+    function toggleDragLock() {
+      isDragEnabled = !isDragEnabled;
+      const btn = document.getElementById('toggle-lock-btn');
+      const label = document.getElementById('toggle-lock-label');
+      if (btn && label) {
+        if (isDragEnabled) {
+          btn.className = 'px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 text-xs font-semibold flex items-center gap-1.5 transition';
+          label.textContent = 'Cho phép kéo thả';
+        } else {
+          btn.className = 'px-2.5 py-1.5 rounded-lg bg-slate-100 border border-slate-200 text-slate-600 hover:bg-slate-200 text-xs font-semibold flex items-center gap-1.5 transition';
+          label.textContent = 'Đã khóa vị trí';
+        }
+      }
+      renderTopologyNodes();
+      layoutAndRenderLines();
+    }
+
+    function resetLayoutPositions() {
+      rackNodes.forEach(node => {
+        const def = DEFAULT_RACK_NODES.find(d => d.id === node.id);
+        if (def) {
+          node.x = def.x;
+          node.y = def.y;
+          node.w = def.w;
+        }
+      });
+      branchHubs = JSON.parse(JSON.stringify(DEFAULT_BRANCH_HUBS));
+      saveDevicesToStorage();
+      renderTopology();
+      showToast('Đã đưa vị trí các tủ về bố cục chuẩn ban đầu!', 'info');
+    }
+
+    function toggleTopologyDetailMode() {
+      showDetailedNodes = !showDetailedNodes;
+      const btn = document.getElementById('toggle-detail-btn');
+      const label = document.getElementById('toggle-detail-label');
+      if (btn && label) {
+        if (showDetailedNodes) {
+          btn.className = 'px-2.5 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold flex items-center gap-1.5 shadow-2xs transition';
+          label.textContent = 'Đang hiện chi tiết TB';
+        } else {
+          btn.className = 'px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5 transition';
+          label.textContent = 'Thu gọn theo nhóm';
+        }
+      }
+      renderTopology();
+    }
+
+    function switchTab(tab) {
+      const topView = document.getElementById('view-topology');
+      const invView = document.getElementById('view-inventory');
+      const topBtn = document.getElementById('tab-btn-topology');
+      const invBtn = document.getElementById('tab-btn-inventory');
+      if (!topView || !invView || !topBtn || !invBtn) return;
+
+      if (tab === 'topology') {
+        topView.classList.remove('hidden');
+        invView.classList.add('hidden');
+        topBtn.className = 'px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium bg-blue-600 text-white shadow transition';
+        invBtn.className = 'px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-slate-300 hover:text-white transition';
+        renderTopology();
+      } else {
+        topView.classList.add('hidden');
+        invView.classList.remove('hidden');
+        invBtn.className = 'px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium bg-blue-600 text-white shadow transition';
+        topBtn.className = 'px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-slate-300 hover:text-white transition';
+        populateInventoryRackFilter();
+        renderInventoryDashboard();
+      }
+    }
+
+    function locateDeviceOnTopology(deviceId) {
+      const dev = devices.find(d => d.id === deviceId);
+      if (!dev) return;
+
+      selectedRackId = dev.rackId;
+      highlightedDeviceId = dev.id;
+
+      const rack = rackNodes.find(r => r.id === dev.rackId);
+      if (rack && branchFilter !== 'ALL' && rack.branch !== 'CORE' && branchFilter !== rack.branch) {
+        setBranchFilter('ALL');
+      }
+
+      switchTab('topology');
+
+      requestAnimationFrame(() => {
+        const viewport = document.getElementById('topology-viewport');
+        const nodeEl = document.getElementById(`node-box-${dev.rackId}`);
+        if (viewport && rack) {
+          const vpRect = viewport.getBoundingClientRect();
+          zoomLevel = 0.96;
+          const nodeHeight = nodeEl ? nodeEl.offsetHeight : 180;
+          panX = Math.round(vpRect.width / 2 - (rack.x + rack.w / 2) * zoomLevel);
+          panY = Math.round(vpRect.height / 2 - (rack.y + nodeHeight / 2) * zoomLevel);
+          applyTransform();
+        }
+        if (nodeEl) {
+          nodeEl.classList.remove('node-locate-highlight');
+          void nodeEl.offsetWidth;
+          nodeEl.classList.add('node-locate-highlight');
+        }
+        showToast(`Đã định vị "${dev.name}" tại ${rack ? rack.name : dev.rackId}`, 'info');
+
+        setTimeout(() => {
+          highlightedDeviceId = null;
+          renderTopologyNodes();
+          layoutAndRenderLines();
+          renderSelectedRackPanel();
+        }, 4000);
+      });
+    }
+
+    function setBranchFilter(branch) {
+      branchFilter = branch;
+      document.querySelectorAll('.branch-filter-btn').forEach(btn => {
+        const b = btn.getAttribute('data-branch-btn');
+        if (b === branch) {
+          btn.className = 'branch-filter-btn px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-800 text-white shadow-xs';
+        } else if (b === 'V2') {
+          btn.className = 'branch-filter-btn px-2.5 py-1 rounded-lg text-xs font-semibold bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200';
+        } else if (b === 'V3') {
+          btn.className = 'branch-filter-btn px-2.5 py-1 rounded-lg text-xs font-semibold bg-teal-50 text-teal-700 hover:bg-teal-100 border border-teal-200';
+        } else if (b === 'V8') {
+          btn.className = 'branch-filter-btn px-2.5 py-1 rounded-lg text-xs font-semibold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200';
+        } else {
+          btn.className = 'branch-filter-btn px-2.5 py-1 rounded-lg text-xs font-semibold bg-white text-slate-700 hover:bg-slate-100 border border-slate-200';
+        }
+      });
+      renderTopology();
+    }
+
+    function applyTransform() {
+      const canvas = document.getElementById('topology-canvas');
+      const label = document.getElementById('zoom-label');
+      if (canvas) {
+        canvas.style.transform = `translate(${panX}px, ${panY}px) scale(${zoomLevel})`;
+      }
+      if (label) {
+        label.textContent = `${Math.round(zoomLevel * 100)}%`;
+      }
+    }
+
+    function adjustZoom(delta) {
+      zoomLevel = Math.min(1.4, Math.max(0.5, +(zoomLevel + delta).toFixed(2)));
+      applyTransform();
+    }
+
+    function resetView() {
+      zoomLevel = 0.88;
+      panX = 14;
+      panY = 12;
+      applyTransform();
+    }
+
+    // Xử lý kéo thả cả Canvas (Pan) và Kéo thả từng Tủ mạng / Hub (Node Drag)
+    function startNodeDrag(e, type, id) {
+      if (!isDragEnabled) return;
+      if (e.button !== undefined && e.button !== 0) return;
+
+      e.stopPropagation();
+
+      const item = type === 'rack'
+        ? rackNodes.find(r => r.id === id)
+        : branchHubs.find(h => h.id === id);
+
+      const el = document.getElementById(type === 'rack' ? `node-box-${id}` : id);
+      if (!item || !el) return;
+
+      const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+      const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+
+      draggingState = {
+        type,
+        item,
+        el,
+        startClientX: clientX,
+        startClientY: clientY,
+        origX: item.x,
+        origY: item.y,
+        hasMoved: false
+      };
+    }
+
+    function setupPanAndDragEvents() {
+      const viewport = document.getElementById('topology-viewport');
+      if (!viewport) return;
+
+      viewport.addEventListener('mousedown', (e) => {
+        if (e.target.closest('.rack-node')) return;
+        isPanning = true;
+        startPanX = e.clientX - panX;
+        startPanY = e.clientY - panY;
+      });
+
+      window.addEventListener('mousemove', (e) => {
+        if (draggingState) {
+          const dx = (e.clientX - draggingState.startClientX) / zoomLevel;
+          const dy = (e.clientY - draggingState.startClientY) / zoomLevel;
+
+          if (!draggingState.hasMoved && Math.hypot(e.clientX - draggingState.startClientX, e.clientY - draggingState.startClientY) > 4) {
+            draggingState.hasMoved = true;
+            draggingState.el.classList.add('is-dragging');
+          }
+
+          if (draggingState.hasMoved) {
+            const snap = 12;
+            const newX = Math.max(0, Math.round((draggingState.origX + dx) / snap) * snap);
+            const newY = Math.max(0, Math.round((draggingState.origY + dy) / snap) * snap);
+
+            draggingState.item.x = newX;
+            draggingState.item.y = newY;
+            draggingState.el.style.left = `${newX}px`;
+            draggingState.el.style.top = `${newY}px`;
+
+            layoutAndRenderLines();
+          }
+          return;
+        }
+
+        if (!isPanning) return;
+        panX = e.clientX - startPanX;
+        panY = e.clientY - startPanY;
+        applyTransform();
+      });
+
+      window.addEventListener('mouseup', () => {
+        if (draggingState) {
+          if (draggingState.hasMoved) {
+            draggingState.el.classList.remove('is-dragging');
+            suppressNextClick = true;
+            saveDevicesToStorage();
+          }
+          draggingState = null;
+        }
+        isPanning = false;
+      });
+
+      viewport.addEventListener('touchstart', (e) => {
+        if (e.target.closest('.rack-node') || e.touches.length !== 1) return;
+        isPanning = true;
+        startPanX = e.touches[0].clientX - panX;
+        startPanY = e.touches[0].clientY - panY;
+      }, { passive: true });
+
+      window.addEventListener('touchmove', (e) => {
+        if (draggingState && e.touches.length === 1) {
+          const touch = e.touches[0];
+          const dx = (touch.clientX - draggingState.startClientX) / zoomLevel;
+          const dy = (touch.clientY - draggingState.startClientY) / zoomLevel;
+
+          if (!draggingState.hasMoved && Math.hypot(touch.clientX - draggingState.startClientX, touch.clientY - draggingState.startClientY) > 4) {
+            draggingState.hasMoved = true;
+            draggingState.el.classList.add('is-dragging');
+          }
+
+          if (draggingState.hasMoved) {
+            const snap = 12;
+            const newX = Math.max(0, Math.round((draggingState.origX + dx) / snap) * snap);
+            const newY = Math.max(0, Math.round((draggingState.origY + dy) / snap) * snap);
+
+            draggingState.item.x = newX;
+            draggingState.item.y = newY;
+            draggingState.el.style.left = `${newX}px`;
+            draggingState.el.style.top = `${newY}px`;
+            layoutAndRenderLines();
+          }
+          return;
+        }
+
+        if (!isPanning || e.touches.length !== 1) return;
+        panX = e.touches[0].clientX - startPanX;
+        panY = e.touches[0].clientY - startPanY;
+        applyTransform();
+      }, { passive: true });
+
+      window.addEventListener('touchend', () => {
+        if (draggingState) {
+          if (draggingState.hasMoved) {
+            draggingState.el.classList.remove('is-dragging');
+            suppressNextClick = true;
+            saveDevicesToStorage();
+          }
+          draggingState = null;
+        }
+        isPanning = false;
+      });
+    }
+
+    function handleHubClick(branch) {
+      if (suppressNextClick) {
+        suppressNextClick = false;
+        return;
+      }
+      setBranchFilter(branchFilter === branch ? 'ALL' : branch);
+    }
+
+    function handleRackClick(rackId) {
+      if (suppressNextClick) {
+        suppressNextClick = false;
+        return;
+      }
+      selectRack(rackId);
+    }
+
+    function getAllRackDevices(rackId) {
+      return devices.filter(d => d.rackId === rackId);
+    }
+
+    function getActiveManagedDevices(rackId) {
+      return devices.filter(d => d.rackId === rackId && d.status !== 'retired');
+    }
+
+    function getStatusDotClass(status) {
+      if (status === 'active') return 'bg-emerald-500';
+      if (status === 'maintenance') return 'bg-amber-500 animate-pulse';
+      if (status === 'spare') return 'bg-slate-400';
+      return 'bg-rose-500';
+    }
+
+    function getShortTypeBadge(type) {
+      const map = {
+        'Switch / Router': { label: 'SW', cls: 'bg-sky-50 text-sky-700 border-sky-200' },
+        'Wi-Fi AP':        { label: 'AP', cls: 'bg-violet-50 text-violet-700 border-violet-200' },
+        'PC':              { label: 'PC', cls: 'bg-slate-100 text-slate-700 border-slate-200' },
+        'Laptop':          { label: 'LP', cls: 'bg-cyan-50 text-cyan-700 border-cyan-200' },
+        'Máy in':          { label: 'IN', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+        'Máy chấm công':   { label: 'CC', cls: 'bg-rose-50 text-rose-700 border-rose-200' },
+        'Tivi':            { label: 'TV', cls: 'bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200' },
+        'Camera':          { label: 'CAM', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
+        'Đầu ghi NVR':     { label: 'NVR', cls: 'bg-orange-50 text-orange-700 border-orange-200' }
+      };
+      return map[type] || { label: 'TB', cls: 'bg-slate-100 text-slate-700 border-slate-200' };
+    }
+
+    function renderTopologyNodes() {
+      const container = document.getElementById('topology-nodes');
+      if (!container) return;
+      let html = '';
+      const cursorClass = isDragEnabled ? 'cursor-move' : 'cursor-pointer';
+
+      branchHubs.forEach(hub => {
+        const isVisible = branchFilter === 'ALL' || branchFilter === hub.branch;
+        const opacityClass = isVisible ? 'opacity-100' : 'opacity-25 pointer-events-none';
+        const colorStyles = {
+          blue: 'bg-blue-600 text-white border-blue-700',
+          teal: 'bg-teal-600 text-white border-teal-700',
+          indigo: 'bg-indigo-600 text-white border-indigo-700'
+        }[hub.color];
+
+        html += `
+          <div id="${hub.id}" style="left:${hub.x}px; top:${hub.y}px; width:${hub.w}px; height:${hub.h}px;"
+               onmousedown="startNodeDrag(event, 'hub', '${hub.id}')"
+               ontouchstart="startNodeDrag(event, 'hub', '${hub.id}')"
+               onclick="handleHubClick('${hub.branch}')"
+               title="Kéo để di chuyển | Click để lọc riêng ${hub.title}"
+               class="rack-node absolute rounded-xl border shadow-sm px-3 py-1.5 ${cursorClass} flex flex-col justify-center items-center text-center transition ${colorStyles} ${opacityClass}">
+            <div class="text-xs font-bold tracking-wide">${hub.title}</div>
+            <div class="text-[10px] opacity-90 mt-0.5">${hub.subtitle}</div>
+          </div>
+        `;
+      });
+
+      rackNodes.forEach(node => {
+        const isCore = node.branch === 'CORE';
+        const isVisible = isCore || branchFilter === 'ALL' || branchFilter === node.branch;
+        const opacityClass = isVisible ? 'opacity-100' : 'opacity-20 pointer-events-none';
+        const isSelected = selectedRackId === node.id;
+
+        const allDevs = getAllRackDevices(node.id);
+        const managedDevs = getActiveManagedDevices(node.id);
+        const hasMaintenance = allDevs.some(d => d.status === 'maintenance');
+        const hasRetired = allDevs.some(d => d.status === 'retired');
+
+        const typeBadgesHtml = DEVICE_TYPES.map(t => {
+          const count = managedDevs.filter(d => d.type === t).length;
+          if (!count) return '';
+          const badge = getShortTypeBadge(t);
+          return `<span class="px-1.5 py-0.2 rounded border text-[9px] font-semibold ${badge.cls}" title="${t}: ${count}">${badge.label}:${count}</span>`;
+        }).filter(Boolean).join('');
+
+        let deviceRowsHtml = '';
+        if (showDetailedNodes) {
+          if (allDevs.length === 0) {
+            deviceRowsHtml = `<div class="text-[10px] text-slate-400 italic py-1 text-center">Trống (0 thiết bị)</div>`;
+          } else {
+            deviceRowsHtml = allDevs.map(dev => {
+              const dotCls = getStatusDotClass(dev.status);
+              const isHighlighted = highlightedDeviceId === dev.id;
+              const retiredStyle = dev.status === 'retired' ? 'line-through text-slate-400 bg-rose-50/50' : 'text-slate-700';
+              const hlStyle = isHighlighted ? 'bg-blue-100 ring-1 ring-blue-500 font-bold text-blue-900' : '';
+              return `
+                <div class="flex items-center justify-between gap-1.5 px-1.5 py-0.5 rounded text-[10px] border-b border-slate-100 last:border-none ${retiredStyle} ${hlStyle}"
+                     title="${dev.name} (${dev.type}) | IP: ${dev.ip || 'N/A'} | Trạng thái: ${dev.status}">
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    <span class="w-1.5 h-1.5 rounded-full shrink-0 ${dotCls}"></span>
+                    <span class="truncate">${dev.name}</span>
+                  </div>
+                  <span class="text-[9px] font-mono text-slate-600 shrink-0 whitespace-nowrap">${dev.ip || ''}</span>
+                </div>
+              `;
+            }).join('');
+          }
+        }
+
+        let headerColor = 'bg-slate-800 text-white';
+        let borderStyle = isSelected ? 'ring-2 ring-offset-2 ring-blue-500 border-blue-600 shadow-lg' : 'border-slate-300 shadow-sm hover:border-blue-400';
+
+        if (node.branch === 'CORE') {
+          headerColor = 'bg-gradient-to-r from-amber-600 to-orange-600 text-white';
+          borderStyle = isSelected ? 'ring-2 ring-offset-2 ring-amber-500 border-amber-600 shadow-lg' : 'border-amber-300 shadow-md hover:border-amber-500';
+        } else if (node.branch === 'V2') {
+          headerColor = 'bg-blue-50 text-blue-900 border-b border-blue-200';
+        } else if (node.branch === 'V3') {
+          headerColor = 'bg-teal-50 text-teal-900 border-b border-teal-200';
+        } else if (node.branch === 'V8') {
+          headerColor = 'bg-indigo-50 text-indigo-900 border-b border-indigo-200';
+        }
+
+        if (!isSelected) {
+          if (hasRetired) {
+            borderStyle = 'border-rose-400 shadow-sm hover:border-rose-500';
+          } else if (hasMaintenance) {
+            borderStyle = 'border-amber-400 shadow-sm hover:border-amber-500';
+          }
+        }
+
+        let alertIcon = '';
+        if (hasRetired) {
+          alertIcon = `<span class="px-1 py-0.2 rounded bg-rose-500 text-white text-[9px] font-bold" title="Có thiết bị hỏng/báo phế">!</span>`;
+        } else if (hasMaintenance) {
+          alertIcon = `<span class="px-1 py-0.2 rounded bg-amber-500 text-white text-[9px] font-bold" title="Có thiết bị đang bảo trì">!</span>`;
+        }
+
+        html += `
+          <div id="node-box-${node.id}" style="left:${node.x}px; top:${node.y}px; width:${node.w}px;"
+               onmousedown="startNodeDrag(event, 'rack', '${node.id}')"
+               ontouchstart="startNodeDrag(event, 'rack', '${node.id}')"
+               onclick="handleRackClick('${node.id}')"
+               class="rack-node absolute bg-white rounded-xl border ${borderStyle} ${opacityClass} ${cursorClass} overflow-hidden flex flex-col">
+            <div class="px-2.5 py-1.5 ${headerColor} flex items-center justify-between gap-1">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span class="w-2 h-2 rounded-full shrink-0 ${hasMaintenance ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400'}"></span>
+                <span class="text-xs font-bold truncate">${node.name}</span>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                ${alertIcon}
+                <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-black/10">${managedDevs.length} TB</span>
+              </div>
+            </div>
+
+            <div class="px-2 py-1.5 bg-white space-y-1.5">
+              <div class="text-[10px] text-slate-500 truncate" title="${node.uplink}">${node.uplink}</div>
+              <div class="flex flex-wrap items-center gap-1">
+                ${typeBadgesHtml || '<span class="text-[9px] text-slate-400">Chưa có thiết bị</span>'}
+              </div>
+              ${showDetailedNodes ? `
+                <div class="pt-1 border-t border-slate-100 max-h-[168px] overflow-y-auto divide-y divide-slate-50">
+                  ${deviceRowsHtml}
+                </div>
+              ` : ''}
+            </div>
+          </div>
+        `;
+      });
+
+      container.innerHTML = html;
+    }
+
+    // Vẽ đường nối SVG tự động bám theo tọa độ (x, y) thực tế của mọi khối
+    function layoutAndRenderLines() {
+      const svg = document.getElementById('topology-lines');
+      const canvas = document.getElementById('topology-canvas');
+      if (!svg || !canvas) return;
+
+      let maxRight = 1580;
+      let maxBottom = 960;
+
+      rackNodes.forEach(node => {
+        const el = document.getElementById(`node-box-${node.id}`);
+        const h = el ? el.offsetHeight : 160;
+        maxRight = Math.max(maxRight, node.x + node.w + 80);
+        maxBottom = Math.max(maxBottom, node.y + h + 80);
+      });
+
+      branchHubs.forEach(hub => {
+        maxRight = Math.max(maxRight, hub.x + hub.w + 80);
+        maxBottom = Math.max(maxBottom, hub.y + hub.h + 80);
+      });
+
+      canvas.style.width = `${maxRight}px`;
+      canvas.style.height = `${maxBottom}px`;
+      svg.setAttribute('viewBox', `0 0 ${maxRight} ${maxBottom}`);
+
+      const core = rackNodes.find(n => n.id === 'IT-ROOM');
+      if (!core) return;
+      const coreEl = document.getElementById('node-box-IT-ROOM');
+      const coreBottomX = core.x + core.w / 2;
+      const coreBottomY = core.y + (coreEl ? coreEl.offsetHeight : 120);
+
+      let paths = '';
+
+      // 1. Vẽ dây từ IT Room -> Các Hub nhánh (V2, V3, V8)
+      branchHubs.forEach(hub => {
+        const isVisible = branchFilter === 'ALL' || branchFilter === hub.branch;
+        const opacity = isVisible ? '1' : '0.18';
+        const strokeColor = hub.branch === 'V2' ? '#2563eb' : (hub.branch === 'V3' ? '#0d9488' : '#4f46e5');
+        const hubTopX = hub.x + hub.w / 2;
+        const hubTopY = hub.y;
+        const midY = Math.round((coreBottomY + hubTopY) / 2);
+
+        paths += `
+          <path d="M ${coreBottomX} ${coreBottomY} L ${coreBottomX} ${midY} L ${hubTopX} ${midY} L ${hubTopX} ${hubTopY}"
+                fill="none" stroke="${strokeColor}" stroke-width="3" opacity="${opacity}" stroke-linecap="round" stroke-linejoin="round" />
+          <circle cx="${hubTopX}" cy="${hubTopY}" r="4.5" fill="${strokeColor}" opacity="${opacity}" />
+        `;
+      });
+
+      // 2. Vẽ dây từ Hub -> Tủ Tầng 1, và từ Tủ Tầng 1 -> Tủ Tầng 2 (theo parentId)
+      rackNodes.filter(n => n.branch !== 'CORE').forEach(node => {
+        const isVisible = branchFilter === 'ALL' || branchFilter === node.branch;
+        const opacity = isVisible ? '1' : '0.16';
+        const strokeColor = node.branch === 'V2' ? '#3b82f6' : (node.branch === 'V3' ? '#14b8a6' : '#6366f1');
+
+        if (node.parentId) {
+          const parentNode = rackNodes.find(p => p.id === node.parentId);
+          if (!parentNode) return;
+          const parentEl = document.getElementById(`node-box-${parentNode.id}`);
+          const pBottomX = parentNode.x + parentNode.w / 2;
+          const pBottomY = parentNode.y + (parentEl ? parentEl.offsetHeight : 110);
+
+          const cTopX = node.x + node.w / 2;
+          const cTopY = node.y;
+          const midY = Math.round((pBottomY + cTopY) / 2);
+
+          paths += `
+            <path d="M ${pBottomX} ${pBottomY} L ${pBottomX} ${midY} L ${cTopX} ${midY} L ${cTopX} ${cTopY}"
+                  fill="none" stroke="${strokeColor}" stroke-width="2.5" stroke-dasharray="4 3" opacity="${opacity}" stroke-linejoin="round" />
+            <circle cx="${cTopX}" cy="${cTopY}" r="3.5" fill="${strokeColor}" opacity="${opacity}" />
+          `;
+        } else {
+          const hub = branchHubs.find(h => h.branch === node.branch);
+          if (!hub) return;
+          const hubBottomX = hub.x + hub.w / 2;
+          const hubBottomY = hub.y + hub.h;
+
+          const nodeTopX = node.x + node.w / 2;
+          const nodeTopY = node.y;
+          const busY = Math.round((hubBottomY + nodeTopY) / 2);
+
+          paths += `
+            <path d="M ${hubBottomX} ${hubBottomY} L ${hubBottomX} ${busY} L ${nodeTopX} ${busY} L ${nodeTopX} ${nodeTopY}"
+                  fill="none" stroke="${strokeColor}" stroke-width="2.2" opacity="${opacity}" stroke-linejoin="round" />
+            <circle cx="${nodeTopX}" cy="${nodeTopY}" r="3.5" fill="${strokeColor}" opacity="${opacity}" />
+          `;
+        }
+      });
+
+      svg.innerHTML = paths;
+    }
+
+    function renderTopology() {
+      renderTopologyNodes();
+      layoutAndRenderLines();
+      renderSelectedRackPanel();
+    }
+
+    function selectRack(rackId) {
+      selectedRackId = rackId;
+      renderTopologyNodes();
+      layoutAndRenderLines();
+      renderSelectedRackPanel();
+    }
+
+    function openAddRackModal() {
+      const modal = document.getElementById('add-rack-modal');
+      if (!modal) return;
+      const currentRack = rackNodes.find(r => r.id === selectedRackId);
+      const branchSelect = document.getElementById('new-rack-branch');
+      if (branchSelect && currentRack && currentRack.branch !== 'CORE') {
+        branchSelect.value = currentRack.branch;
+      }
+      document.getElementById('new-rack-name').value = '';
+      document.getElementById('new-rack-uplink').value = '';
+      document.getElementById('new-rack-note').value = '';
+      populateParentRackOptions();
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeAddRackModal() {
+      const modal = document.getElementById('add-rack-modal');
+      if (!modal) return;
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function populateParentRackOptions() {
+      const branch = document.getElementById('new-rack-branch')?.value || 'V8';
+      const parentSelect = document.getElementById('new-rack-parent');
+      if (!parentSelect) return;
+
+      const branchRacks = rackNodes.filter(r => r.branch === branch);
+      let opts = `<option value="">Trực tiếp từ Nhánh ${branch}</option>`;
+      opts += branchRacks.map(r => `<option value="${r.id}">Uplink từ tủ: ${r.name}</option>`).join('');
+      parentSelect.innerHTML = opts;
+    }
+
+    function createNewRack(event) {
+      event.preventDefault();
+      const branch = document.getElementById('new-rack-branch').value;
+      const parentId = document.getElementById('new-rack-parent').value || undefined;
+      const name = document.getElementById('new-rack-name').value.trim();
+      const note = document.getElementById('new-rack-note').value.trim();
+
+      const branchNames = { V2: 'Nhánh V2', V3: 'Nhánh V3', V8: 'Nhánh V8' };
+      const parentNode = parentId ? rackNodes.find(r => r.id === parentId) : null;
+      const hub = branchHubs.find(h => h.branch === branch);
+
+      const sameBranchNodes = rackNodes.filter(r => r.branch === branch);
+      const anchor = parentNode || sameBranchNodes[sameBranchNodes.length - 1] || hub || { x: 1000, y: 295, w: 205 };
+
+      const newX = parentNode ? parentNode.x : (sameBranchNodes.length > 0 ? Math.max(...sameBranchNodes.map(n => n.x)) + 215 : anchor.x);
+      const newY = parentNode ? parentNode.y + 340 : (hub ? hub.y + 103 : 295);
+
+      const uplinkInput = document.getElementById('new-rack-uplink').value.trim();
+      const uplink = uplinkInput || (parentNode ? `Uplink từ ${parentNode.name}` : `Fiber Core -> ${name}`);
+
+      const newRack = {
+        id: `${branch}-RACK-${Date.now().toString().slice(-5)}`,
+        name,
+        branch,
+        branchName: branchNames[branch] || branch,
+        uplink,
+        note,
+        x: newX,
+        y: newY,
+        w: branch === 'V3' ? 215 : 205,
+        ...(parentId ? { parentId } : {})
+      };
+
+      rackNodes.push(newRack);
+      selectedRackId = newRack.id;
+      saveDevicesToStorage();
+      populateInventoryRackFilter();
+      closeAddRackModal();
+      syncAllViews();
+      showToast(`Đã thêm tủ "${name}" vào ${branchNames[branch]}!`, 'success');
+    }
+
+    function confirmDeleteRack(rackId) {
+      const rack = rackNodes.find(r => r.id === rackId);
+      if (!rack || rack.branch === 'CORE') return;
+
+      const childRacks = rackNodes.filter(r => r.parentId === rackId);
+      if (childRacks.length > 0) {
+        showToast(`Không thể xóa vì có tủ nối tầng từ "${rack.name}". Hãy xóa hoặc đổi uplink tủ con trước.`, 'error');
+        return;
+      }
+
+      const devsInRack = devices.filter(d => d.rackId === rackId);
+      const extraWarn = devsInRack.length > 0
+        ? ` Tủ này đang có <b>${devsInRack.length} thiết bị</b> — các thiết bị này sẽ được chuyển về <b>IT Room (Phòng IT)</b>.`
+        : '';
+
+      openConfirmModal(
+        'Xóa tủ mạng khỏi sơ đồ',
+        `Bạn có chắc muốn xóa tủ "<b>${rack.name}</b>" không?${extraWarn}`,
+        () => {
+          if (devsInRack.length > 0) {
+            devices.forEach(d => {
+              if (d.rackId === rackId) d.rackId = 'IT-ROOM';
+            });
+          }
+          rackNodes = rackNodes.filter(r => r.id !== rackId);
+          if (selectedRackId === rackId) {
+            selectedRackId = 'IT-ROOM';
+          }
+          saveDevicesToStorage();
+          populateInventoryRackFilter();
+          syncAllViews();
+          showToast(`Đã xóa tủ "${rack.name}" khỏi sơ đồ.`, 'info');
+        }
+      );
+    }
+
+    function openRackModal(rackId) {
+      const rack = rackNodes.find(r => r.id === rackId);
+      const modal = document.getElementById('rack-modal');
+      if (!rack || !modal) return;
+      document.getElementById('edit-rack-id').value = rack.id;
+      document.getElementById('edit-rack-name').value = rack.name;
+      document.getElementById('edit-rack-uplink').value = rack.uplink;
+      document.getElementById('edit-rack-note').value = rack.note || '';
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeRackModal() {
+      const modal = document.getElementById('rack-modal');
+      if (!modal) return;
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function saveRackInfo(event) {
+      event.preventDefault();
+      const id = document.getElementById('edit-rack-id').value;
+      const rack = rackNodes.find(r => r.id === id);
+      if (rack) {
+        rack.name = document.getElementById('edit-rack-name').value.trim();
+        rack.uplink = document.getElementById('edit-rack-uplink').value.trim();
+        rack.note = document.getElementById('edit-rack-note').value.trim();
+        saveDevicesToStorage();
+        syncAllViews();
+        showToast('Đã cập nhật thông tin tủ mạng lên sơ đồ!', 'success');
+      }
+      closeRackModal();
+    }
+
+    function renderSelectedRackPanel() {
+      const rack = rackNodes.find(r => r.id === selectedRackId) || rackNodes[0];
+      const headerEl = document.getElementById('rack-panel-header');
+      const listEl = document.getElementById('rack-device-list');
+      if (!headerEl || !listEl || !rack) return;
+
+      const query = (document.getElementById('rack-search-input')?.value || '').toLowerCase().trim();
+
+      const badgeColor = {
+        CORE: 'bg-amber-100 text-amber-800 border-amber-200',
+        V2: 'bg-blue-100 text-blue-800 border-blue-200',
+        V3: 'bg-teal-100 text-teal-800 border-teal-200',
+        V8: 'bg-indigo-100 text-indigo-800 border-indigo-200'
+      }[rack.branch] || 'bg-slate-100 text-slate-800 border-slate-200';
+
+      const rackDevices = devices.filter(d => d.rackId === rack.id);
+      const filteredDevices = rackDevices.filter(d =>
+        d.name.toLowerCase().includes(query) ||
+        d.type.toLowerCase().includes(query) ||
+        (d.assetCode && d.assetCode.toLowerCase().includes(query)) ||
+        (d.ip && d.ip.toLowerCase().includes(query)) ||
+        (d.port && d.port.toLowerCase().includes(query))
+      );
+
+      headerEl.innerHTML = `
+        <div class="flex items-center justify-between gap-2">
+          <span class="px-2 py-0.5 rounded-md text-[11px] font-semibold border ${badgeColor}">${rack.branchName}</span>
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-medium text-slate-500">Tổng: <b class="text-slate-800">${rackDevices.length}</b> TB</span>
+            <button type="button" onclick="openRackModal('${rack.id}')" class="text-[11px] font-semibold text-blue-600 hover:underline">Sửa tủ</button>
+            ${rack.branch !== 'CORE' ? `<button type="button" onclick="confirmDeleteRack('${rack.id}')" class="text-[11px] font-semibold text-rose-600 hover:underline">Xóa tủ</button>` : ''}
+          </div>
+        </div>
+        <h2 class="text-base font-bold text-slate-800 mt-1.5">${rack.name}</h2>
+        <p class="text-xs text-slate-500 mt-0.5 flex items-center gap-1">
+          <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+          <span>${rack.uplink}</span>
+        </p>
+        ${rack.note ? `<p class="text-[11px] text-slate-400 mt-1 italic">${rack.note}</p>` : ''}
+      `;
+
+      if (filteredDevices.length === 0) {
+        listEl.innerHTML = `
+          <div class="text-center py-10 px-4 border border-dashed border-slate-200 rounded-xl bg-slate-50/50">
+            <p class="text-xs font-medium text-slate-500">Chưa có thiết bị nào khớp tìm kiếm tại tủ này.</p>
+            <button type="button" onclick="openDeviceModal()" class="mt-2.5 px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold transition">
+              + Thêm thiết bị đầu tiên
+            </button>
+          </div>
+        `;
+        return;
+      }
+
+      listEl.innerHTML = filteredDevices.map(dev => {
+        const statusMap = {
+          active: '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">Online</span>',
+          maintenance: '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">Bảo trì</span>',
+          spare: '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">Dự phòng</span>',
+          retired: '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200">Hỏng/Báo Phế</span>'
+        };
+        const statusBadge = statusMap[dev.status] || statusMap.active;
+        const isHl = highlightedDeviceId === dev.id ? 'ring-2 ring-blue-500 bg-blue-50/40' : 'bg-white';
+
+        const acqBadge = dev.acquisition === 'new'
+          ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-sky-50 text-sky-700 border border-sky-200">Lắp mới</span>'
+          : '';
+
+        return `
+          <div data-dev-id="${dev.id}"
+               draggable="true"
+               ondragstart="draggedDeviceId='${dev.id}'; this.classList.add('dragging-dev');"
+               ondragover="event.preventDefault(); this.classList.add('drag-over-dev');"
+               ondragleave="this.classList.remove('drag-over-dev');"
+               ondrop="event.preventDefault(); this.classList.remove('drag-over-dev'); reorderDevicesInRack(draggedDeviceId, '${dev.id}');"
+               ondragend="draggedDeviceId=null; this.classList.remove('dragging-dev');"
+               class="rack-dev-card cursor-grab active:cursor-grabbing p-3 rounded-xl border border-slate-200 hover:border-blue-300 ${isHl} shadow-2xs transition">
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex items-start gap-2 min-w-0">
+                <span class="text-slate-300 hover:text-slate-500 pt-0.5 select-none text-xs leading-none shrink-0" title="Kéo để sắp xếp lên/xuống">⋮⋮</span>
+                <div class="min-w-0">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="text-[11px] font-semibold text-blue-600">${dev.type}</span>
+                    ${dev.assetCode ? `<span class="text-[10px] font-mono bg-slate-100 text-slate-600 px-1.5 py-0.2 rounded">${dev.assetCode}</span>` : ''}
+                    ${statusBadge}
+                    ${acqBadge}
+                  </div>
+                  <h4 class="text-xs sm:text-sm font-bold text-slate-800 mt-1">${dev.name}</h4>
+                </div>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <button type="button" onclick="openDeviceModal('${dev.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition" title="Chỉnh sửa">
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                </button>
+                <button type="button" onclick="confirmDeleteDevice('${dev.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition" title="Xóa thiết bị">
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="mt-2 pt-2 border-t border-slate-100 grid grid-cols-2 gap-1.5 text-[11px] text-slate-600">
+              <div><span class="text-slate-400">IP/VLAN:</span> <span class="font-mono font-medium text-slate-700">${dev.ip || '—'}</span></div>
+              <div><span class="text-slate-400">Port:</span> <span class="font-medium text-slate-700">${dev.port || '—'}</span></div>
+            </div>
+            ${dev.note ? `<p class="mt-1.5 text-[11px] text-slate-500 bg-slate-50 px-2 py-1 rounded-lg">${dev.note}</p>` : ''}
+          </div>
+        `;
+      }).join('');
+    }
+
+    function quickUpdateDeviceRack(deviceId, newRackId) {
+      const dev = devices.find(d => d.id === deviceId);
+      const rack = rackNodes.find(r => r.id === newRackId);
+      if (!dev || !rack) return;
+      dev.rackId = newRackId;
+      selectedRackId = newRackId;
+      saveDevicesToStorage();
+      syncAllViews();
+      showToast(`Đã chuyển "${dev.name}" sang ${rack.name} (Sơ đồ đã cập nhật)`, 'success');
+    }
+
+    function quickUpdateDeviceStatus(deviceId, newStatus) {
+      const dev = devices.find(d => d.id === deviceId);
+      if (!dev) return;
+      dev.status = newStatus;
+      saveDevicesToStorage();
+      syncAllViews();
+      showToast(`Đã cập nhật trạng thái "${dev.name}" trên sơ đồ`, 'info');
+    }
+
+    function quickUpdateDeviceIP(deviceId, newIP) {
+      const dev = devices.find(d => d.id === deviceId);
+      if (!dev) return;
+      const trimmed = newIP.trim();
+      if (dev.ip === trimmed) return;
+      dev.ip = trimmed;
+      saveDevicesToStorage();
+      renderTopology();
+      showToast(`Đã cập nhật IP cho "${dev.name}"`, 'info');
+    }
+
+    function renderInventoryDashboard() {
+      renderKpiCards();
+      renderYearEndSummaryTable();
+      renderInventoryTable();
+    }
+
+    function renderKpiCards() {
+      const kpiEl = document.getElementById('kpi-cards');
+      if (!kpiEl) return;
+
+      const activeCount = devices.filter(d => d.status === 'active').length;
+      const newCount = devices.filter(d => d.acquisition === 'new' && d.status !== 'retired').length;
+      const issueCount = devices.filter(d => d.status === 'maintenance' || d.status === 'retired').length;
+      const spareCount = devices.filter(d => d.status === 'spare').length;
+      const subRackCount = Math.max(0, rackNodes.length - 1);
+
+      kpiEl.innerHTML = `
+        <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
+          <div class="text-xs font-semibold text-slate-500">Điểm nút mạng đang quản lý</div>
+          <div class="text-2xl font-bold text-slate-800 mt-1">${rackNodes.length} <span class="text-xs font-normal text-slate-400">(1 Core + ${subRackCount} Tủ)</span></div>
+          <div class="text-[11px] text-blue-600 font-medium mt-1">V2 &bull; V3 &bull; V8</div>
+        </div>
+        <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
+          <div class="text-xs font-semibold text-slate-500">Thiết bị Online / Dự phòng</div>
+          <div class="text-2xl font-bold text-emerald-600 mt-1">${activeCount} <span class="text-xs font-medium text-slate-500">(+${spareCount} dự phòng)</span></div>
+          <div class="text-[11px] text-slate-500 mt-1">Đồng bộ trực tiếp với sơ đồ</div>
+        </div>
+        <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
+          <div class="text-xs font-semibold text-slate-500">Lắp mới / Trang bị trong năm</div>
+          <div class="text-2xl font-bold text-sky-600 mt-1">+${newCount}</div>
+          <div class="text-[11px] text-slate-500 mt-1">Hạng mục thi công &amp; mở rộng năm nay</div>
+        </div>
+        <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
+          <div class="text-xs font-semibold text-slate-500">Đang bảo trì / Hỏng báo phế</div>
+          <div class="text-2xl font-bold text-amber-600 mt-1">${issueCount}</div>
+          <div class="text-[11px] text-slate-500 mt-1">Cần theo dõi sửa chữa hoặc thay thế</div>
+        </div>
+      `;
+    }
+
+    function renderYearEndSummaryTable() {
+      const tbody = document.getElementById('year-end-summary-body');
+      if (!tbody) return;
+
+      let totalPrev = 0, totalNew = 0, totalRetired = 0, totalActive = 0;
+
+      const rowsHtml = DEVICE_TYPES.map(type => {
+        const items = devices.filter(d => d.type === type);
+        const prev = items.filter(d => d.acquisition === 'existing').length;
+        const newlyAdded = items.filter(d => d.acquisition === 'new').length;
+        const retired = items.filter(d => d.status === 'retired').length;
+        const active = items.filter(d => d.status !== 'retired').length;
+
+        totalPrev += prev;
+        totalNew += newlyAdded;
+        totalRetired += retired;
+        totalActive += active;
+
+        const branchCounts = ['CORE', 'V2', 'V3', 'V8'].map(b => {
+          const cnt = items.filter(d => {
+            const r = rackNodes.find(rn => rn.id === d.rackId);
+            return r && r.branch === b && d.status !== 'retired';
+          }).length;
+          if (!cnt) return null;
+          const label = b === 'CORE' ? 'IT Room' : b;
+          return `${label}: ${cnt}`;
+        }).filter(Boolean).join(', ');
+
+        return `
+          <tr class="hover:bg-slate-50/80 transition">
+            <td class="py-3 px-4 font-semibold text-slate-800">${type}</td>
+            <td class="py-3 px-4 text-center text-slate-600">${prev}</td>
+            <td class="py-3 px-4 text-center font-semibold text-emerald-600">+${newlyAdded}</td>
+            <td class="py-3 px-4 text-center font-semibold text-rose-600">${retired}</td>
+            <td class="py-3 px-4 text-center font-bold text-blue-700 bg-blue-50/40">${active}</td>
+            <td class="py-3 px-4 text-xs text-slate-500">${branchCounts || 'Chưa phân bổ'}</td>
+          </tr>
+        `;
+      }).join('');
+
+      const footerRow = `
+        <tr class="bg-slate-100 font-bold text-slate-800 border-t-2 border-slate-300">
+          <td class="py-3 px-4">TỔNG CỘNG TOÀN HỆ THỐNG</td>
+          <td class="py-3 px-4 text-center">${totalPrev}</td>
+          <td class="py-3 px-4 text-center text-emerald-700">+${totalNew}</td>
+          <td class="py-3 px-4 text-center text-rose-700">${totalRetired}</td>
+          <td class="py-3 px-4 text-center text-blue-800 bg-blue-100/60">${totalActive}</td>
+          <td class="py-3 px-4 text-xs font-normal text-slate-600">Tính theo đầu mục quản lý tại ${rackNodes.length} tủ mạng</td>
+        </tr>
+      `;
+
+      tbody.innerHTML = rowsHtml + footerRow;
+    }
+
+    function populateInventoryRackFilter() {
+      const branchEl = document.getElementById('inv-filter-branch');
+      const rackSelect = document.getElementById('inv-filter-rack');
+      if (!branchEl || !rackSelect) return;
+
+      const branchVal = branchEl.value;
+      const currentVal = rackSelect.value;
+
+      const filteredRacks = branchVal === 'ALL'
+        ? rackNodes
+        : rackNodes.filter(r => r.branch === branchVal);
+
+      rackSelect.innerHTML = `<option value="ALL">Tất cả Tủ mạng (${filteredRacks.length})</option>` +
+        filteredRacks.map(r => `<option value="${r.id}">${r.name}</option>`).join('');
+
+      if (filteredRacks.some(r => r.id === currentVal)) {
+        rackSelect.value = currentVal;
+      }
+    }
+
+    function onInventoryBranchChange() {
+      populateInventoryRackFilter();
+      renderInventoryTable();
+    }
+
+    function renderInventoryTable() {
+      const tbody = document.getElementById('inventory-table-body');
+      if (!tbody) return;
+
+      const query = (document.getElementById('inv-search')?.value || '').toLowerCase().trim();
+      const branchVal = document.getElementById('inv-filter-branch')?.value || 'ALL';
+      const rackVal = document.getElementById('inv-filter-rack')?.value || 'ALL';
+      const typeVal = document.getElementById('inv-filter-type')?.value || 'ALL';
+      const statusVal = document.getElementById('inv-filter-status')?.value || 'ALL';
+
+      const filtered = devices.filter(d => {
+        const rack = rackNodes.find(r => r.id === d.rackId);
+        if (!rack) return false;
+        if (branchVal !== 'ALL' && rack.branch !== branchVal) return false;
+        if (rackVal !== 'ALL' && d.rackId !== rackVal) return false;
+        if (typeVal !== 'ALL' && d.type !== typeVal) return false;
+        if (statusVal !== 'ALL' && d.status !== statusVal) return false;
+        if (query) {
+          const match = d.name.toLowerCase().includes(query) ||
+                        (d.assetCode && d.assetCode.toLowerCase().includes(query)) ||
+                        (d.ip && d.ip.toLowerCase().includes(query)) ||
+                        (d.port && d.port.toLowerCase().includes(query)) ||
+                        rack.name.toLowerCase().includes(query);
+          if (!match) return false;
+        }
+        return true;
+      });
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="7" class="py-8 text-center text-xs text-slate-400">Không tìm thấy thiết bị nào phù hợp bộ lọc.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(d => {
+        const rackOptions = rackNodes.map(rn =>
+          `<option value="${rn.id}" ${rn.id === d.rackId ? 'selected' : ''}>[${rn.branch === 'CORE' ? 'Core' : rn.branch}] ${rn.name}</option>`
+        ).join('');
+
+        const statusSelectStyle = {
+          active: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+          maintenance: 'bg-amber-50 text-amber-700 border-amber-200',
+          spare: 'bg-slate-100 text-slate-700 border-slate-200',
+          retired: 'bg-rose-50 text-rose-700 border-rose-200'
+        }[d.status] || 'bg-emerald-50 text-emerald-700 border-emerald-200';
+
+        return `
+          <tr class="hover:bg-slate-50 transition">
+            <td class="py-2.5 px-4">
+              <select onchange="quickUpdateDeviceRack('${d.id}', this.value)"
+                      title="Đổi tủ mạng lắp đặt (tự động cập nhật lên sơ đồ)"
+                      class="px-2 py-1 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-slate-800 focus:outline-none focus:border-blue-500 max-w-[190px]">
+                ${rackOptions}
+              </select>
+            </td>
+            <td class="py-2.5 px-4 font-medium text-slate-800">
+              <div class="flex items-center gap-1.5">
+                ${d.assetCode ? `<span class="text-[10px] font-mono bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded">${d.assetCode}</span>` : ''}
+                <span>${d.name}</span>
+              </div>
+              ${d.note ? `<div class="text-[11px] text-slate-400 truncate max-w-xs mt-0.5">${d.note}</div>` : ''}
+            </td>
+            <td class="py-2.5 px-4 text-slate-600 whitespace-nowrap">${d.type}</td>
+            <td class="py-2.5 px-4 text-xs">
+              <input type="text" value="${d.ip || ''}" placeholder="Nhập IP..."
+                     onblur="quickUpdateDeviceIP('${d.id}', this.value)"
+                     onkeydown="if(event.key==='Enter'){this.blur();}"
+                     class="font-mono text-slate-700 bg-transparent hover:bg-white focus:bg-white border border-transparent hover:border-slate-200 focus:border-blue-500 rounded px-1.5 py-0.5 w-32 focus:outline-none" />
+              <div class="text-[11px] text-slate-400 px-1.5">${d.port || ''}</div>
+            </td>
+            <td class="py-2.5 px-4 text-xs whitespace-nowrap">
+              ${d.acquisition === 'new'
+                ? '<span class="text-sky-700 font-semibold">Lắp mới năm nay</span>'
+                : '<span class="text-slate-500">Có từ năm trước</span>'}
+            </td>
+            <td class="py-2.5 px-4">
+              <select onchange="quickUpdateDeviceStatus('${d.id}', this.value)"
+                      class="px-2 py-1 rounded-lg text-xs font-semibold border focus:outline-none ${statusSelectStyle}">
+                <option value="active" ${d.status === 'active' ? 'selected' : ''}>Online</option>
+                <option value="maintenance" ${d.status === 'maintenance' ? 'selected' : ''}>Bảo trì</option>
+                <option value="spare" ${d.status === 'spare' ? 'selected' : ''}>Dự phòng</option>
+                <option value="retired" ${d.status === 'retired' ? 'selected' : ''}>Hỏng/Báo Phế</option>
+              </select>
+            </td>
+            <td class="py-2.5 px-4 text-right whitespace-nowrap space-x-1">
+              <button type="button" onclick="locateDeviceOnTopology('${d.id}')" class="px-2 py-1 rounded-lg text-xs font-semibold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 transition" title="Mở sơ đồ và định vị tủ mạng chứa thiết bị này">
+                Xem sơ đồ
+              </button>
+              <button type="button" onclick="openDeviceModal('${d.id}')" class="px-2 py-1 rounded-lg text-xs font-medium text-blue-600 hover:bg-blue-50">Sửa</button>
+              <button type="button" onclick="confirmDeleteDevice('${d.id}')" class="px-2 py-1 rounded-lg text-xs font-medium text-rose-600 hover:bg-rose-50">Xóa</button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function openDeviceModal(deviceId = null) {
+      const modal = document.getElementById('device-modal');
+      const title = document.getElementById('modal-title');
+      const rackSelect = document.getElementById('dev-rack');
+      if (!modal || !title || !rackSelect) return;
+
+      rackSelect.innerHTML = rackNodes.map(r =>
+        `<option value="${r.id}">[${r.branch === 'CORE' ? 'Core' : r.branch}] ${r.name}</option>`
+      ).join('');
+
+      if (deviceId) {
+        const dev = devices.find(d => d.id === deviceId);
+        if (!dev) return;
+        title.textContent = 'Chỉnh sửa thông tin thiết bị';
+        document.getElementById('dev-id').value = dev.id;
+        rackSelect.value = dev.rackId;
+        document.getElementById('dev-type').value = dev.type;
+        document.getElementById('dev-name').value = dev.name;
+        document.getElementById('dev-asset-code').value = dev.assetCode || '';
+        document.getElementById('dev-ip').value = dev.ip || '';
+        document.getElementById('dev-port').value = dev.port || '';
+        document.getElementById('dev-acquisition').value = dev.acquisition || 'existing';
+        document.getElementById('dev-status').value = dev.status || 'active';
+        document.getElementById('dev-note').value = dev.note || '';
+      } else {
+        title.textContent = 'Thêm thiết bị mới vào tủ mạng';
+        document.getElementById('dev-id').value = '';
+        rackSelect.value = selectedRackId || 'IT-ROOM';
+        document.getElementById('dev-type').value = 'Switch / Router';
+        document.getElementById('dev-name').value = '';
+        document.getElementById('dev-asset-code').value = '';
+        document.getElementById('dev-ip').value = '';
+        document.getElementById('dev-port').value = '';
+        document.getElementById('dev-acquisition').value = 'new';
+        document.getElementById('dev-status').value = 'active';
+        document.getElementById('dev-note').value = '';
+      }
+
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeDeviceModal() {
+      const modal = document.getElementById('device-modal');
+      if (!modal) return;
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function saveDevice(event) {
+      event.preventDefault();
+      const id = document.getElementById('dev-id').value;
+      const payload = {
+        id: id || ('dev-' + Date.now()),
+        rackId: document.getElementById('dev-rack').value,
+        type: document.getElementById('dev-type').value,
+        name: document.getElementById('dev-name').value.trim(),
+        assetCode: document.getElementById('dev-asset-code').value.trim(),
+        ip: document.getElementById('dev-ip').value.trim(),
+        port: document.getElementById('dev-port').value.trim(),
+        acquisition: document.getElementById('dev-acquisition').value,
+        status: document.getElementById('dev-status').value,
+        note: document.getElementById('dev-note').value.trim()
+      };
+
+      if (id) {
+        const idx = devices.findIndex(d => d.id === id);
+        if (idx !== -1) {
+          devices[idx] = payload;
+        }
+        showToast('Đã cập nhật thiết bị và đồng bộ lên sơ đồ!', 'success');
+      } else {
+        devices.unshift(payload);
+        selectedRackId = payload.rackId;
+        showToast('Đã thêm thiết bị mới và hiển thị trên sơ đồ!', 'success');
+      }
+
+      saveDevicesToStorage();
+      closeDeviceModal();
+      syncAllViews();
+    }
+
+    function openConfirmModal(title, message, onConfirm) {
+      const modal = document.getElementById('confirm-modal');
+      if (!modal) return;
+      const titleEl = document.getElementById('confirm-modal-title');
+      const msgEl = document.getElementById('confirm-modal-msg');
+      const okBtn = document.getElementById('confirm-modal-ok');
+
+      if (titleEl) titleEl.textContent = title;
+      if (msgEl) msgEl.innerHTML = message;
+      if (okBtn) {
+        okBtn.onclick = () => {
+          closeConfirmModal();
+          if (typeof onConfirm === 'function') onConfirm();
+        };
+      }
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeConfirmModal() {
+      const modal = document.getElementById('confirm-modal');
+      if (!modal) return;
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function confirmDeleteDevice(deviceId) {
+      const dev = devices.find(d => d.id === deviceId);
+      if (!dev) return;
+      openConfirmModal(
+        'Xóa thiết bị khỏi tủ mạng',
+        `Bạn có chắc muốn xóa "${dev.name}" khỏi hệ thống không? Sơ đồ mạng sẽ tự động cập nhật ngay.`,
+        () => {
+          devices = devices.filter(d => d.id !== deviceId);
+          saveDevicesToStorage();
+          syncAllViews();
+          showToast('Đã xóa thiết bị khỏi danh sách & sơ đồ.', 'info');
+        }
+      );
+    }
+
+    function confirmResetDemo() {
+      openConfirmModal(
+        'Khôi phục dữ liệu mẫu ban đầu',
+        'Thao tác này sẽ đặt lại danh sách tủ mạng và thiết bị mẫu ban đầu. Bạn đồng ý chứ?',
+        () => {
+          rackNodes = JSON.parse(JSON.stringify(DEFAULT_RACK_NODES));
+          branchHubs = JSON.parse(JSON.stringify(DEFAULT_BRANCH_HUBS));
+          devices = JSON.parse(JSON.stringify(DEFAULT_DEVICES));
+          selectedRackId = 'IT-ROOM';
+          saveDevicesToStorage();
+          populateInventoryRackFilter();
+          syncAllViews();
+          showToast('Đã khôi phục dữ liệu mẫu thành công!', 'success');
+        }
+      );
+    }
+
+    function exportCSV() {
+      try {
+        const rows = [
+          ['Khu vực', 'Tên Tủ Mạng', 'Mã Tài Sản', 'Loại Thiết Bị', 'Tên Thiết Bị / Model', 'Địa chỉ IP / VLAN', 'Port Kết Nối', 'Phân Loại Báo Cáo Năm', 'Trạng Thái', 'Ghi Chú']
+        ];
+
+        const statusText = {
+          active: 'Đang hoạt động',
+          maintenance: 'Đang bảo trì',
+          spare: 'Dự phòng',
+          retired: 'Hỏng / Báo Phế'
+        };
+
+        devices.forEach(d => {
+          const rack = rackNodes.find(r => r.id === d.rackId) || { branch: '', name: d.rackId };
+          const areaLabel = rack.branch === 'CORE' ? 'IT Room (Core)' : `Nhánh ${rack.branch}`;
+          const acqLabel = d.acquisition === 'new' ? 'Lắp mới trong năm' : 'Có từ năm trước';
+
+          rows.push([
+            areaLabel,
+            rack.name,
+            d.assetCode || '',
+            d.type,
+            d.name,
+            d.ip || '',
+            d.port || '',
+            acqLabel,
+            statusText[d.status] || 'Đang hoạt động',
+            d.note || ''
+          ]);
+        });
+
+        const csvContent = '\uFEFF' + rows.map(row =>
+          row.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(',')
+        ).join('\n');
+
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        const dateStr = new Date().toISOString().slice(0, 10);
+        link.href = url;
+        link.download = `Bao_Cao_Ha_Tang_Mang_IT_${dateStr}.csv`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+
+        showToast('Đã xuất file Excel (.CSV) thành công!', 'success');
+      } catch (err) {
+        showToast('Có lỗi khi xuất file CSV.', 'error');
+      }
+    }
+
+    function exportBackupJSON() {
+      try {
+        const payload = {
+          exportedAt: new Date().toISOString(),
+          rackNodes,
+          branchHubs,
+          devices
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `Backup_SoDoMang_IT_${new Date().toISOString().slice(0, 10)}.json`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+        showToast('Đã tải file sao lưu JSON!', 'success');
+      } catch (e) {
+        showToast('Lỗi xuất file sao lưu JSON.', 'error');
+      }
+    }
+
+    function importBackupJSON(event) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const parsed = JSON.parse(e.target.result);
+          if (Array.isArray(parsed.devices)) {
+            devices = parsed.devices;
+            if (Array.isArray(parsed.rackNodes) && parsed.rackNodes.length > 0) {
+              rackNodes = parsed.rackNodes;
+            }
+            if (Array.isArray(parsed.branchHubs) && parsed.branchHubs.length === DEFAULT_BRANCH_HUBS.length) {
+              branchHubs = parsed.branchHubs;
+            }
+            if (!rackNodes.some(r => r.id === selectedRackId)) {
+              selectedRackId = rackNodes[0]?.id || 'IT-ROOM';
+            }
+            saveDevicesToStorage();
+            populateInventoryRackFilter();
+            syncAllViews();
+            showToast(`Đã nạp ${devices.length} thiết bị từ file sao lưu!`, 'success');
+          } else {
+            showToast('File JSON không đúng định dạng dữ liệu thiết bị.', 'error');
+          }
+        } catch (err) {
+          showToast('Không thể đọc file JSON.', 'error');
+        }
+        event.target.value = '';
+      };
+      reader.readAsText(file);
+    }
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+      const toast = document.createElement('div');
+      const bg = type === 'success' ? 'bg-emerald-600' : (type === 'error' ? 'bg-rose-600' : 'bg-slate-800');
+      toast.className = `${bg} text-white text-xs font-medium px-4 py-2.5 rounded-xl shadow-lg flex items-center gap-2 transition-all duration-300`;
+      toast.textContent = message;
+      container.appendChild(toast);
+
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateY(8px)';
+        setTimeout(() => toast.remove(), 300);
+      }, 2800);
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      loadAppData();
+      setupPanAndDragEvents();
+      applyTransform();
+      updateRackCountsUI();
+      populateInventoryRackFilter();
+      renderTopology();
+      renderInventoryDashboard();
+    });
+  </script>
+</body>
+</html>
